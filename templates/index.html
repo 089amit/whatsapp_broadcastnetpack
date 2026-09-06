@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broadcast — WhatsApp Bulk Sender</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div class="frame">
+  <aside class="rail">
+    <div class="rail-brand">
+      <span class="rail-mark">◆</span>
+      <span>Broadcast</span>
+    </div>
+
+    <nav class="rail-steps" id="railSteps">
+      <button class="rail-step is-active" data-step="1">
+        <span class="rail-step-num">1</span>
+        <span class="rail-step-label">Message template</span>
+      </button>
+      <button class="rail-step" data-step="2">
+        <span class="rail-step-num">2</span>
+        <span class="rail-step-label">Contact list</span>
+      </button>
+      <button class="rail-step" data-step="3">
+        <span class="rail-step-num">3</span>
+        <span class="rail-step-label">Match &amp; review</span>
+      </button>
+      <button class="rail-step" data-step="4">
+        <span class="rail-step-num">4</span>
+        <span class="rail-step-label">Send</span>
+      </button>
+      <button class="rail-step" data-step="5">
+        <span class="rail-step-num">5</span>
+        <span class="rail-step-label">Chat</span>
+      </button>
+      <button class="rail-step" data-step="6">
+        <span class="rail-step-num">6</span>
+        <span class="rail-step-label">History</span>
+      </button>
+    </nav>
+
+    <div class="rail-status">
+      <div class="rail-status-row">
+        <span class="dot {{ 'dot-off' if config_missing else 'dot-on' }}"></span>
+        <span>{{ 'API not configured' if config_missing else 'API connected' }}</span>
+      </div>
+      {% if phone_number_id %}
+      <div class="rail-status-mono">from {{ phone_number_id }}</div>
+      {% endif %}
+      {% if config_missing %}
+      <div class="rail-status-warn">Missing: {{ config_missing|join(', ') }} — set these in .env and restart.</div>
+      {% endif %}
+      <div class="rail-account">
+        <span class="rail-account-name">{{ username }}</span>
+        <a class="rail-logout" href="{{ url_for('logout') }}">Sign out</a>
+      </div>
+    </div>
+  </aside>
+
+  <main class="stage">
+
+    <!-- STEP 1 : TEMPLATE -->
+    <section class="panel is-active" data-panel="1">
+      <header class="panel-head">
+        <h1>Pick or create a message template</h1>
+        <p>WhatsApp requires an approved template for any message you start. Reuse one that's already approved, or submit a new one to Meta for review.</p>
+      </header>
+
+      <div class="tabs">
+        <button class="tab is-active" data-tab="existing">Use existing</button>
+        <button class="tab" data-tab="new">Create new</button>
+      </div>
+
+      <div class="tab-panel is-active" data-tab-panel="existing">
+        <div class="row-between">
+          <button class="btn btn-line" id="refreshTemplates">Fetch approved templates</button>
+          <span class="hint" id="templateFetchHint"></span>
+        </div>
+        <div class="template-list" id="templateList"></div>
+      </div>
+
+      <div class="tab-panel" data-tab-panel="new">
+        <form id="templateForm" class="form-grid">
+          <label class="field">
+            <span>Template name</span>
+            <input type="text" name="name" placeholder="order_update_v1" pattern="[a-z0-9_]+" required>
+            <small>Lowercase letters, numbers, underscores only</small>
+          </label>
+          <label class="field">
+            <span>Category</span>
+            <select name="category">
+              <option value="MARKETING">Marketing</option>
+              <option value="UTILITY">Utility</option>
+              <option value="AUTHENTICATION">Authentication</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Language</span>
+            <select name="language">
+              <option value="en_US">English (US)</option>
+              <option value="en_GB">English (UK)</option>
+              <option value="hi">Hindi</option>
+              <option value="ne">Nepali</option>
+              <option value="es_ES">Spanish</option>
+              <option value="ar">Arabic</option>
+            </select>
+          </label>
+          <label class="field field-wide">
+            <span>Header (optional)</span>
+            <input type="text" name="header_text" placeholder="Order confirmed">
+          </label>
+          <label class="field field-wide">
+            <span>Body</span>
+            <textarea name="body_text" rows="4" placeholder="Hi {{'{{1}}'}}, your order {{'{{2}}'}} has shipped and will arrive by {{'{{3}}'}}." required></textarea>
+            <small>Use {{'{{1}}'}}, {{'{{2}}'}}, {{'{{3}}'}}... for variables, in order. You'll map these to spreadsheet columns in step 3.</small>
+          </label>
+          <label class="field field-wide">
+            <span>Footer (optional)</span>
+            <input type="text" name="footer_text" placeholder="Reply STOP to opt out">
+          </label>
+          <div class="field-wide">
+            <button class="btn btn-solid" type="submit">Submit for approval</button>
+            <span class="hint" id="templateCreateHint"></span>
+          </div>
+        </form>
+        <p class="note">Meta typically reviews new templates within a few minutes to a day. You can keep setting up your contact list while you wait — just come back to step 1 once it's approved.</p>
+      </div>
+
+      <footer class="panel-foot">
+        <div class="selected-summary" id="selectedTemplateSummary">No template selected yet.</div>
+        <button class="btn btn-solid" id="toStep2" disabled>Continue</button>
+      </footer>
+    </section>
+
+    <!-- STEP 2 : UPLOAD -->
+    <section class="panel" data-panel="2">
+      <header class="panel-head">
+        <h1>Upload your contact list</h1>
+        <p>CSV or Excel, one row per client. Include a column for their phone number (with country code) and any columns you want to drop into the template — name, order number, date, whatever the template needs.</p>
+      </header>
+
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" accept=".csv,.xls,.xlsx" hidden>
+        <span class="dropzone-icon">＋</span>
+        <span class="dropzone-text">Drop a .csv, .xls or .xlsx file here, or click to browse</span>
+      </label>
+      <div class="hint" id="uploadHint"></div>
+
+      <div class="sample-links">
+        <span>Not sure of the format?</span>
+        <a href="{{ url_for('download_sample', filename='sample_contacts.csv') }}">Download sample .csv</a>
+        <span class="sample-sep">·</span>
+        <a href="{{ url_for('download_sample', filename='sample_contacts.xlsx') }}">Download sample .xlsx</a>
+      </div>
+
+      <div class="upload-summary" id="uploadSummary" hidden>
+        <div class="stat"><span class="stat-num" id="statRows">0</span><span class="stat-label">rows</span></div>
+        <div class="stat"><span class="stat-num" id="statValid">0</span><span class="stat-label">valid phone numbers</span></div>
+        <table class="preview-table" id="previewTable"></table>
+      </div>
+
+      <footer class="panel-foot">
+        <button class="btn btn-line" data-back="1">Back</button>
+        <button class="btn btn-solid" id="toStep3" disabled>Continue</button>
+      </footer>
+    </section>
+
+    <!-- STEP 3 : MATCH -->
+    <section class="panel" data-panel="3">
+      <header class="panel-head">
+        <h1>Match columns to your template</h1>
+        <p>Tell us which column holds the phone number, and which columns fill each variable in your template body, in order.</p>
+      </header>
+
+      <div class="match-grid">
+        <label class="field">
+          <span>Phone number column</span>
+          <select id="phoneColSelect"></select>
+        </label>
+        <div class="field" id="varMapContainer">
+          <span>Template variables</span>
+          <div id="varMapRows" class="var-map-rows"></div>
+        </div>
+      </div>
+
+      <div class="preview-block">
+        <div class="preview-block-head">Preview — first contact, message as it will be sent</div>
+        <div class="message-preview" id="messagePreview">—</div>
+      </div>
+
+      <footer class="panel-foot">
+        <button class="btn btn-line" data-back="2">Back</button>
+        <button class="btn btn-solid" id="toStep4">Continue</button>
+      </footer>
+    </section>
+
+    <!-- STEP 4 : SEND -->
+    <section class="panel" data-panel="4">
+      <header class="panel-head">
+        <h1>Review and send</h1>
+        <p>Messages send at a steady pace to stay within WhatsApp's rate limits. Keep this tab open until it finishes.</p>
+      </header>
+
+      <div class="send-summary" id="sendSummary"></div>
+
+      <button class="btn btn-solid btn-large" id="startSend">Send broadcast</button>
+
+      <div class="progress-block" id="progressBlock" hidden>
+        <div class="progress-bar-track"><div class="progress-bar-fill" id="progressFill"></div></div>
+        <div class="progress-stats">
+          <span><strong id="progSent">0</strong> sent</span>
+          <span><strong id="progFailed">0</strong> failed</span>
+          <span><strong id="progTotal">0</strong> total</span>
+        </div>
+        <div class="log" id="sendLog"></div>
+        <div class="post-send-actions" id="postSendActions" hidden>
+          <button class="btn btn-line" id="exportLogBtn">Export send log (CSV)</button>
+          <button class="btn btn-line" id="retryFailedBtn" hidden>Retry failed</button>
+        </div>
+      </div>
+
+      <footer class="panel-foot">
+        <button class="btn btn-line" data-back="3">Back</button>
+      </footer>
+    </section>
+
+    <!-- STEP 5 : CHAT -->
+    <section class="panel" data-panel="5">
+      <header class="panel-head">
+        <h1>Conversations</h1>
+        <p>Reply to your clients – free‑form text (if they messaged you in the last 24h) or use a template.</p>
+      </header>
+      <div class="chat-container">
+        <div class="contact-list" id="contactList">
+          <!-- contacts loaded by JavaScript -->
+        </div>
+        <div class="chat-pane" id="chatPane">
+          <div class="chat-header" id="chatHeader">
+            <span>Select a contact</span>
+          </div>
+          <div class="messages" id="messagesContainer">
+            <div class="hint">Choose a contact to start chatting</div>
+          </div>
+          <div class="reply-area" id="replyArea" hidden>
+            <div class="reply-type-toggle">
+              <button class="btn btn-small is-active" data-type="freeform">Free‑form</button>
+              <button class="btn btn-small" data-type="template">Template</button>
+            </div>
+            <div class="reply-input-row">
+              <input type="text" id="replyInput" placeholder="Type your reply..." class="reply-input">
+              <button class="btn btn-solid" id="sendReplyBtn">Send</button>
+            </div>
+            <div class="template-select" id="templateSelect" hidden>
+              <select id="templateNameSelect"></select>
+              <div class="template-vars-container" id="templateVarsContainer"></div>
+            </div>
+            <div class="hint" id="replyHint"></div>
+          </div>
+        </div>
+      </div>
+      <footer class="panel-foot">
+        <button class="btn btn-line" data-back="4">Back</button>
+      </footer>
+    </section>
+
+    <!-- STEP 6 : HISTORY -->
+    <section class="panel" data-panel="6">
+      <header class="panel-head">
+        <h1>Campaign history</h1>
+        <p>Every broadcast you've sent, with per-contact logs. Export any campaign's log as CSV, or retry just the contacts that failed.</p>
+      </header>
+
+      <div id="campaignHistoryList"><div class="hint">Loading…</div></div>
+
+      <footer class="panel-foot">
+        <button class="btn btn-line" data-back="4">Back</button>
+      </footer>
+    </section>
+
+  </main>
+</div>
+
+<script src="/script.js"></script>
+</body>
+</html>

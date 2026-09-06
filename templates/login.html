@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — Broadcast</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-body">
+
+<div class="login-card">
+  <div class="login-brand"><span class="rail-mark">◆</span><span>Broadcast</span></div>
+
+  {% if not_configured %}
+  <p class="login-warn">
+    Login isn't set up yet. Add <code>APP_USERNAME</code> and
+    <code>APP_PASSWORD_HASH</code> to your <code>.env</code> file, then
+    restart the app. See the README for how to generate a password hash.
+  </p>
+  {% else %}
+  <form method="post" class="login-form">
+    <label class="field">
+      <span>Username</span>
+      <input type="text" name="username" autocomplete="username" required autofocus>
+    </label>
+    <label class="field">
+      <span>Password</span>
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    {% if error %}<div class="hint is-error">{{ error }}</div>{% endif %}
+    <button class="btn btn-solid btn-large" type="submit">Sign in</button>
+  </form>
+  {% endif %}
+</div>
+
+</body>
+</html>
