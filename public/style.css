@@ -482,3 +482,26 @@ body {
   .contact-list { width: 100%; max-height: 200px; border-right: none; border-bottom: 1px solid var(--line); }
   .chat-pane { height: 400px; }
 }
+/* ---------- PWA install button ---------- */
+.install-fab {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 50;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 12px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+.install-fab:hover { background: var(--accent-hover); }
+
+/* ---------- Standalone (installed) mode — respect notches/status bars ---------- */
+@media (display-mode: standalone) {
+  .rail { padding-top: calc(28px + env(safe-area-inset-top, 0px)); }
+  .login-body { padding-top: env(safe-area-inset-top, 0px); }
+}

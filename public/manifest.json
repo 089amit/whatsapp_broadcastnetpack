@@ -1,0 +1,17 @@
+{
+  "name": "Netpack Broadcast — WhatsApp Bulk Sender",
+  "short_name": "Netpack",
+  "description": "Send WhatsApp template broadcasts, track campaigns, and chat with clients — from Netpack.",
+  "start_url": "/",
+  "scope": "/",
+  "id": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F1F2ED",
+  "theme_color": "#1F6F52",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
