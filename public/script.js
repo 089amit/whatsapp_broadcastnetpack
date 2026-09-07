@@ -18,8 +18,26 @@
   let chatPollTimer = null;
   let displayedMessageIds = new Set();
   let replyTemplates = [];
-  let pendingFile = null;
-  let replyingTo = null;   // message id we're replying to
+  let replyingTo = null;
+
+  // ===== Utility: Generate consistent colour from string =====
+  function stringToColor(str) {
+    if (!str) return '#25D366';
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      hash = str.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    const hue = Math.abs(hash % 360);
+    // Slightly muted but vibrant colours
+    return `hsl(${hue}, 75%, 55%)`;
+  }
+
+  function getInitials(name) {
+    if (!name) return '?';
+    const parts = name.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
+    return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+  }
 
   // ===== Navigation =====
   function goToStep(n) {
@@ -34,7 +52,8 @@
     if (n === 5) {
       loadContacts();
       document.getElementById('messagesContainer').innerHTML = '<div class="hint">Choose a contact</div>';
-      document.getElementById('chatHeader').innerHTML = '<span>Select a contact</span>';
+      document.getElementById('chatName').textContent = 'Select a contact';
+      document.getElementById('chatStatus').textContent = 'Click a conversation';
       document.getElementById('replyArea').hidden = true;
       currentContact = null;
     }
@@ -49,7 +68,7 @@
     btn.addEventListener('click', () => goToStep(Number(btn.dataset.back)));
   });
 
-  // ===== Templates (Step 1) =====
+  // ===== Templates (Step 1) – unchanged =====
   document.querySelectorAll('.tab').forEach(tab => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.tab').forEach(t => t.classList.toggle('is-active', t === tab));
@@ -581,16 +600,19 @@
       let html = '';
       contacts.forEach(c => {
         const displayName = c.name || c.phone;
+        const color = stringToColor(displayName);
+        const initials = getInitials(displayName);
         const unreadBadge = c.unread > 0 ? `<span class="unread-badge">${c.unread}</span>` : '';
+        const lastMsg = c.last_message_at ? new Date(c.last_message_at).toLocaleString() : '';
         html += `
           <div class="contact-item" data-phone="${escapeHtml(c.phone)}" data-name="${escapeHtml(displayName)}">
-            <div class="contact-avatar">${displayName.charAt(0).toUpperCase()}</div>
+            <div class="contact-avatar" style="background: ${color};">${initials}</div>
             <div class="contact-info">
               <div class="contact-name">${escapeHtml(displayName)}</div>
-              <div class="contact-preview">${c.last_message_at ? 'Last message' : ''}</div>
+              <div class="contact-preview">${escapeHtml(c.phone)}</div>
             </div>
             <div class="contact-meta">
-              <div class="contact-time">${c.last_message_at ? new Date(c.last_message_at).toLocaleTimeString() : ''}</div>
+              <div class="contact-time">${lastMsg}</div>
               ${unreadBadge}
             </div>
           </div>
@@ -614,15 +636,16 @@
     if (selectedEl) selectedEl.classList.add('selected');
 
     const displayName = name || phone;
-    document.getElementById('chatHeader').innerHTML = `
-      <div class="contact-avatar">${displayName.charAt(0).toUpperCase()}</div>
-      <div>
-        <div class="chat-name">${escapeHtml(displayName)}</div>
-        <div class="chat-status">Online</div>
-      </div>
-    `;
+    const color = stringToColor(displayName);
+    const initials = getInitials(displayName);
+
+    document.getElementById('chatName').textContent = displayName;
+    document.getElementById('chatStatus').textContent = 'Online';
+    const avatarEl = document.getElementById('chatAvatar');
+    avatarEl.textContent = initials;
+    avatarEl.style.background = color;
+
     document.getElementById('replyArea').hidden = false;
-    // Clear any reply state
     replyingTo = null;
     document.getElementById('replyQuote').hidden = true;
 
@@ -630,7 +653,6 @@
     await refreshMessages(phone);
     await loadTemplatesForReply();
     chatPollTimer = setInterval(() => refreshMessages(phone), 1500);
-    // Request notification permission
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission();
     }
@@ -661,7 +683,6 @@
     const newMessages = newMsgs.filter(m => !currentIds.has(m.id));
     const existingMessages = newMsgs.filter(m => currentIds.has(m.id));
 
-    // Update statuses
     existingMessages.forEach(msg => {
       const msgEl = container.querySelector(`[data-msg-id="${msg.id}"]`);
       if (msgEl) {
@@ -674,7 +695,6 @@
       }
     });
 
-    // Append new messages
     if (newMessages.length > 0) {
       newMessages.forEach(msg => {
         const el = createMessageElement(msg);
@@ -682,9 +702,8 @@
         displayedMessageIds.add(msg.id);
       });
       container.scrollTop = container.scrollHeight;
-      // Desktop notification for incoming messages
       if (newMessages.some(m => m.direction === 'incoming')) {
-        const contactName = document.querySelector('.chat-name')?.textContent || 'Unknown';
+        const contactName = document.getElementById('chatName').textContent || 'Unknown';
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification(`📩 ${contactName}`, {
             body: newMessages.find(m => m.direction === 'incoming')?.content || 'New message',
@@ -716,7 +735,6 @@
     div.className = `message ${msg.direction === 'incoming' ? 'msg-incoming' : 'msg-outgoing'}`;
     div.dataset.msgId = msg.id;
 
-    // Reply quote
     if (msg.reply_content) {
       const quote = document.createElement('div');
       quote.className = 'msg-reply-quote';
@@ -726,13 +744,14 @@
 
     const content = document.createElement('div');
     content.className = 'msg-content';
-    // Check if it's media
     if (msg.media_type && msg.media_id) {
       if (msg.media_type === 'image') {
         const img = document.createElement('img');
-        img.src = `https://graph.facebook.com/${GRAPH_VERSION}/${msg.media_id}/`; // you'd need a media download URL
+        img.src = `https://graph.facebook.com/${GRAPH_VERSION}/${msg.media_id}/`;
         img.style.maxWidth = '200px';
         img.style.borderRadius = '4px';
+        img.style.maxHeight = '200px';
+        img.style.objectFit = 'cover';
         content.appendChild(img);
       } else {
         content.textContent = `📎 ${msg.content || 'Document'}`;
@@ -755,7 +774,6 @@
       time.appendChild(status);
     }
 
-    // Context menu (right-click) for actions
     div.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       showMessageActions(msg.id, msg.phone, msg.content, msg.media_type);
@@ -764,7 +782,7 @@
     return div;
   }
 
-  // ===== Message Actions (Reply, Forward, Delete) =====
+  // ===== Message Actions =====
   function showMessageActions(msgId, phone, content, mediaType) {
     const actions = [
       { label: 'Reply', action: () => setReplyTo(msgId) },
@@ -772,7 +790,6 @@
       { label: 'Delete for me', action: () => deleteMessage(msgId, false) },
       { label: 'Delete for everyone', action: () => deleteMessage(msgId, true) },
     ];
-    // Simple modal
     const modal = document.createElement('div');
     modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:999;';
     const menu = document.createElement('div');
@@ -801,6 +818,11 @@
     document.getElementById('replyInput').focus();
   }
 
+  document.getElementById('closeReplyQuote').addEventListener('click', () => {
+    replyingTo = null;
+    document.getElementById('replyQuote').hidden = true;
+  });
+
   async function forwardMessage(msgId) {
     const target = prompt('Enter phone number to forward to:');
     if (!target) return;
@@ -828,7 +850,6 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Delete failed');
-      // Remove from DOM
       const el = document.querySelector(`[data-msg-id="${msgId}"]`);
       if (el) el.remove();
       displayedMessageIds.delete(msgId);
@@ -837,7 +858,7 @@
     }
   }
 
-  // ===== Send message with optimistic update =====
+  // ===== Send message =====
   document.getElementById('sendReplyBtn').addEventListener('click', async () => {
     const phone = currentContact;
     if (!phone) {
@@ -855,7 +876,6 @@
       return;
     }
 
-    // Optimistic message
     const tempId = Date.now();
     const optimisticMsg = {
       id: tempId,
@@ -882,7 +902,6 @@
       let media_id = null;
       let media_type = null;
       if (file) {
-        // Upload file
         const formData = new FormData();
         formData.append('file', file);
         const uploadRes = await fetch('/api/media/upload', { method: 'POST', body: formData });
@@ -908,7 +927,6 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Send failed');
 
-      // Update the message with real id and wamid
       if (data.message) {
         const realMsg = data.message;
         const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
@@ -916,7 +934,6 @@
           el2.dataset.msgId = realMsg.id;
           displayedMessageIds.delete(tempId);
           displayedMessageIds.add(realMsg.id);
-          // Update status if needed
           const statusEl = el2.querySelector('.msg-status');
           if (statusEl) {
             statusEl.className = 'msg-status msg-status-sent';
@@ -926,19 +943,17 @@
       }
     } catch (e) {
       alert(e.message);
-      // Optionally remove the optimistic message
       const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
       if (el2) el2.remove();
       displayedMessageIds.delete(tempId);
     }
   });
 
-  // File picker for chat
   document.getElementById('attachBtn').addEventListener('click', () => {
     document.getElementById('fileInputChat').click();
   });
 
-  // ===== Load templates for reply =====
+  // ===== Templates for reply =====
   async function loadTemplatesForReply() {
     try {
       const res = await fetch('/api/templates');
@@ -998,35 +1013,40 @@
   // ===== Search =====
   document.getElementById('searchInput').addEventListener('input', async (e) => {
     const q = e.target.value.trim();
+    const resultsContainer = document.getElementById('searchResults');
     if (q.length < 2) {
-      document.getElementById('searchResults').innerHTML = '';
+      resultsContainer.innerHTML = '';
+      resultsContainer.style.display = 'none';
       return;
     }
     try {
       const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
       const data = await res.json();
       let html = '';
-      if (data.contacts.length) {
+      if (data.contacts && data.contacts.length) {
         html += '<div class="search-section"><strong>Contacts</strong>';
         data.contacts.forEach(c => {
-          html += `<div class="search-result" data-phone="${c.phone}">${c.name || c.phone}</div>`;
+          const displayName = c.name || c.phone;
+          html += `<div class="search-result" data-phone="${c.phone}" data-name="${displayName}">${displayName} (${c.phone})</div>`;
         });
         html += '</div>';
       }
-      if (data.messages.length) {
+      if (data.messages && data.messages.length) {
         html += '<div class="search-section"><strong>Messages</strong>';
         data.messages.forEach(m => {
-          html += `<div class="search-result" data-phone="${m.phone}">${m.content} (${m.phone})</div>`;
+          html += `<div class="search-result" data-phone="${m.phone}" data-name="${m.phone}">${m.content} (${m.phone})</div>`;
         });
         html += '</div>';
       }
-      document.getElementById('searchResults').innerHTML = html;
+      resultsContainer.innerHTML = html;
+      resultsContainer.style.display = html ? 'block' : 'none';
       document.querySelectorAll('.search-result').forEach(el => {
         el.addEventListener('click', () => {
           const phone = el.dataset.phone;
-          const name = phone; // you could fetch from contacts
+          const name = el.dataset.name || phone;
           openConversation(phone, name);
-          document.getElementById('searchResults').innerHTML = '';
+          resultsContainer.innerHTML = '';
+          resultsContainer.style.display = 'none';
           document.getElementById('searchInput').value = '';
         });
       });

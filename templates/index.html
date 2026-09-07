@@ -57,7 +57,7 @@
     <!-- ===== PANEL 1: Template ===== -->
     <div class="panel is-active" data-panel="1">
       <div class="panel-head">
-        <h1>Pick or create a message template</h1>
+        <h1>📝 Message template</h1>
         <p>WhatsApp requires an approved template for any message you start.<br>Reuse one that's already approved, or submit a new one to Meta for review.</p>
       </div>
 
@@ -122,7 +122,7 @@
     <!-- ===== PANEL 2: Contacts ===== -->
     <div class="panel" data-panel="2">
       <div class="panel-head">
-        <h1>Upload your contact list</h1>
+        <h1>📇 Contact list</h1>
         <p>CSV or Excel, one row per client. Include a column for their phone number (with country code) and any columns you want to drop into the template.</p>
       </div>
 
@@ -157,7 +157,7 @@
     <!-- ===== PANEL 3: Match ===== -->
     <div class="panel" data-panel="3">
       <div class="panel-head">
-        <h1>Match columns to your template</h1>
+        <h1>🔗 Match columns</h1>
         <p>Tell us which column holds the phone number, and which columns fill each variable in your template body, in order.</p>
       </div>
 
@@ -186,7 +186,7 @@
     <!-- ===== PANEL 4: Send ===== -->
     <div class="panel" data-panel="4">
       <div class="panel-head">
-        <h1>Review and send</h1>
+        <h1>🚀 Review and send</h1>
         <p>Messages send at a steady pace to stay within WhatsApp's rate limits.<br>Keep this tab open until it finishes.</p>
       </div>
 
@@ -220,7 +220,7 @@
         <!-- Contact Sidebar -->
         <div class="contact-list-sidebar">
           <div class="sidebar-header-chat">
-            <div class="avatar">N</div>
+            <div class="avatar" style="background: #25D366; color: white;">💬</div>
             <div class="search-box-chat">
               <input type="text" id="searchInput" placeholder="Search contacts…">
               <div class="search-results" id="searchResults" style="display:none;"></div>
@@ -234,10 +234,10 @@
         <!-- Chat Pane -->
         <div class="chat-pane">
           <div class="chat-header" id="chatHeader">
-            <div class="avatar">?</div>
+            <div class="avatar" id="chatAvatar" style="background: #25D366; color: white;">?</div>
             <div>
-              <div class="chat-name">Select a contact</div>
-              <div class="chat-status">Click a conversation</div>
+              <div class="chat-name" id="chatName">Select a contact</div>
+              <div class="chat-status" id="chatStatus">Click a conversation</div>
             </div>
           </div>
           <div class="messages-container" id="messagesContainer">
@@ -273,7 +273,7 @@
     <!-- ===== PANEL 6: History ===== -->
     <div class="panel" data-panel="6">
       <div class="panel-head">
-        <h1>Campaign history</h1>
+        <h1>📊 Campaign history</h1>
         <p>Past broadcasts – resume a running one, export logs, or retry failed messages.</p>
       </div>
       <div id="campaignHistoryList">
@@ -289,8 +289,6 @@
 
 <!-- PWA install button (shown if supported) -->
 <button id="installAppBtn" class="install-fab" hidden>📲 Install App</button>
-
-<!-- Service Worker registration (in script.js) -->
 
 </body>
 </html>
