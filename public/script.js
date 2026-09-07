@@ -89,21 +89,43 @@
         const bodyComp = (t.components || []).find(c => c.type === 'BODY');
         // ---- IMPROVED BUTTON DETECTION ----
         let copyCodeExample = '';
-        // Try to find a BUTTONS component (plural)
-        let buttonsComp = (t.components || []).find(c => c.type === 'BUTTONS');
-        if (buttonsComp && buttonsComp.buttons) {
-          const copyButton = buttonsComp.buttons.find(b => b.type === 'COPY_CODE');
-          if (copyButton && copyButton.example) {
-            copyCodeExample = copyButton.example[0] || '';
+        // Helper to find a COPY_CODE button inside any component
+        const findCopyCode = (comp) => {
+          if (!comp) return null;
+          // If comp itself is a button with type COPY_CODE
+          if (comp.type === 'COPY_CODE') return comp;
+          // If comp has a 'buttons' array (from BUTTONS)
+          if (comp.buttons && Array.isArray(comp.buttons)) {
+            return comp.buttons.find(b => b.type === 'COPY_CODE');
+          }
+          // If comp has a 'button' object (from BUTTON)
+          if (comp.button && comp.button.type === 'COPY_CODE') {
+            return comp.button;
+          }
+          // If comp has a 'button' array (rare)
+          if (comp.button && Array.isArray(comp.button)) {
+            return comp.button.find(b => b.type === 'COPY_CODE');
+          }
+          return null;
+        };
+
+        // Look through all components for a button container
+        for (const comp of (t.components || [])) {
+          if (comp.type === 'BUTTONS' || comp.type === 'BUTTON') {
+            const btn = findCopyCode(comp);
+            if (btn && btn.example && btn.example.length > 0) {
+              copyCodeExample = btn.example[0] || '';
+              break;
+            }
           }
         }
-        // If not found, try a BUTTON component (singular) – some templates use this.
+        // If still not found, search all components recursively
         if (!copyCodeExample) {
-          const buttonComp = (t.components || []).find(c => c.type === 'BUTTON');
-          if (buttonComp && buttonComp.button) {
-            const copyButton = buttonComp.button.type === 'COPY_CODE' ? buttonComp.button : null;
-            if (copyButton && copyButton.example) {
-              copyCodeExample = copyButton.example[0] || '';
+          for (const comp of (t.components || [])) {
+            const btn = findCopyCode(comp);
+            if (btn && btn.example && btn.example.length > 0) {
+              copyCodeExample = btn.example[0] || '';
+              break;
             }
           }
         }

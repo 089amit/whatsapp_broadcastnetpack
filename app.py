@@ -29,10 +29,6 @@ from database import (
 
 load_dotenv()
 
-# Static assets (style.css, script.js) live in public/ and are served at the
-# site root. On Vercel, public/** is served straight from the CDN and never
-# touches Flask at all; locally, this makes Flask serve the same files from
-# the same paths, so templates can use plain "/style.css" everywhere.
 app = Flask(__name__, static_folder="public", static_url_path="")
 
 # ---------------------------------------------------------------------------
@@ -47,10 +43,6 @@ GRAPH_BASE = f"https://graph.facebook.com/{GRAPH_VERSION}"
 APP_USERNAME = os.getenv("APP_USERNAME", "")
 APP_PASSWORD_HASH = os.getenv("APP_PASSWORD_HASH", "")
 
-# How many messages one /step call sends before returning. Keep this small
-# enough that a batch always finishes comfortably inside your Vercel
-# function's maxDuration (see vercel.json). ~0.35s delay + network time per
-# message means 15 messages is well under 60s.
 BATCH_SIZE = int(os.getenv("BROADCAST_BATCH_SIZE", "15"))
 SEND_DELAY_SECONDS = float(os.getenv("BROADCAST_SEND_DELAY_SECONDS", "0.35"))
 
@@ -64,7 +56,6 @@ if not _secret_key_env:
 app.secret_key = _secret_key_env or secrets.token_hex(32)
 
 SAMPLES_DIR = os.path.join(os.path.dirname(__file__), "samples")
-
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "")
 
 # Initialize database (safe/idempotent — runs on every cold start)
@@ -330,7 +321,7 @@ def _button_component(r, button_param):
         return None
     return {
         "type": "button",
-        "sub_type": "copy_code",
+        "sub_type": "copy_code",          # ✅ Must be lowercase
         "index": 0,
         "parameters": [{"type": "coupon_code", "coupon_code": code}],
     }
@@ -346,6 +337,18 @@ def _send_one(r, phone_col, template_name, language, var_columns, button_param=N
         name_for_log = r.get(phone_col, "") or "unknown"
         return {"phone": name_for_log, "status": "failed",
                 "detail": "Invalid or missing phone number", "time": now_str}
+
+    # --- FALLBACK: if button_param is None but we know this template has a Copy Code button ---
+    # This ensures the button is always added for this template, even if frontend detection fails.
+    # You can remove this block once you're confident the frontend sends button_param correctly.
+    if button_param is None and template_name == "uk_delivery_rates_promo":
+        # You can read the value from the row if you have a coupon_code column, or hardcode it.
+        # Here we assume the code is fixed "UK15DIS" (your template's example code).
+        # If your spreadsheet has a coupon_code column, you could use:
+        # button_param = {"mode": "column", "column": "coupon_code"}
+        button_param = {"mode": "fixed", "value": "UK15DIS"}
+        print(f"🔧 FALLBACK: forced button_param for {template_name}: {button_param}")
+    # --------------------------------------------------------------------------------
 
     parameters = [{"type": "text", "text": str(r.get(col, ""))} for col in var_columns]
     rendered = ", ".join(str(r.get(col, "")) for col in var_columns) or template_name
