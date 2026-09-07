@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 import secrets
+import mimetypes
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -24,7 +25,8 @@ from database import (
     create_campaign, add_campaign_records, get_campaign_records_batch,
     update_campaign_progress, finish_campaign, add_campaign_log,
     get_campaigns, get_campaign, get_campaign_log, update_message_status_by_wamid,
-    save_upload, get_upload,
+    save_upload, get_upload, delete_message, get_message_by_id,
+    search_messages
 )
 
 load_dotenv()
@@ -48,26 +50,22 @@ SEND_DELAY_SECONDS = float(os.getenv("BROADCAST_SEND_DELAY_SECONDS", "0.35"))
 
 _secret_key_env = os.getenv("SECRET_KEY", "")
 if not _secret_key_env:
-    print(
-        "WARNING: SECRET_KEY is not set — using a random one for this process "
-        "only. On a serverless host this means people get logged out any time "
-        "a new instance spins up. Set a fixed SECRET_KEY before deploying."
-    )
+    print("WARNING: SECRET_KEY not set – using random key.")
 app.secret_key = _secret_key_env or secrets.token_hex(32)
 
 SAMPLES_DIR = os.path.join(os.path.dirname(__file__), "samples")
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "")
 
-# Initialize database (safe/idempotent — runs on every cold start)
 init_db()
 
-
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 def graph_headers():
     return {
         "Authorization": f"Bearer {ACCESS_TOKEN}",
         "Content-Type": "application/json",
     }
-
 
 def missing_config():
     missing = []
@@ -77,32 +75,21 @@ def missing_config():
         missing.append("WHATSAPP_ACCESS_TOKEN")
     return missing
 
-
 def login_configured():
     return bool(APP_USERNAME) and bool(APP_PASSWORD_HASH)
 
-
 def normalize_phone(raw):
-    """
-    Convert any phone input to a canonical E.164 string with leading '+'.
-    Returns None if the number is invalid or too short.
-    """
     if raw is None:
         return None
     s = str(raw).strip()
-    # Remove all non-digit characters except '+'
     s = re.sub(r"[^\d+]", "", s)
-    # Replace 00 with + (common international prefix)
     if s.startswith("00"):
         s = "+" + s[2:]
-    # Ensure a leading '+'
     if not s.startswith("+"):
         s = "+" + s.lstrip("+")
-    # Basic length check: at least 8 digits after the '+'
-    if len(s) < 9:  # '+' + at least 8 digits
+    if len(s) < 9:
         return None
     return s
-
 
 # ---------------------------------------------------------------------------
 # Auth
@@ -112,7 +99,7 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         if not login_configured():
             if request.path.startswith("/api/"):
-                return jsonify({"error": "Login is not configured. Set APP_USERNAME and APP_PASSWORD_HASH."}), 503
+                return jsonify({"error": "Login not configured."}), 503
             return render_template("login.html", not_configured=True), 503
         if session.get("logged_in"):
             return view(*args, **kwargs)
@@ -121,13 +108,12 @@ def login_required(view):
         return redirect(url_for("login", next=request.path))
     return wrapped
 
-
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
     if request.method == "POST":
         if not login_configured():
-            error = "Login is not configured. Set APP_USERNAME and APP_PASSWORD_HASH."
+            error = "Login not configured."
         else:
             username = request.form.get("username", "")
             password = request.form.get("password", "")
@@ -140,16 +126,11 @@ def login():
             error = "Incorrect username or password."
     return render_template("login.html", error=error, not_configured=not login_configured())
 
-
 @app.route("/logout")
 def logout():
     session.clear()
     return redirect(url_for("login"))
 
-
-# ---------------------------------------------------------------------------
-# Static pages
-# ---------------------------------------------------------------------------
 @app.route("/")
 @login_required
 def index():
@@ -161,7 +142,6 @@ def index():
         username=session.get("username", ""),
     )
 
-
 @app.route("/samples/<path:filename>")
 @login_required
 def download_sample(filename):
@@ -169,7 +149,6 @@ def download_sample(filename):
     if filename not in safe_names:
         return jsonify({"error": "Unknown sample file"}), 404
     return send_from_directory(SAMPLES_DIR, filename, as_attachment=True)
-
 
 # ---------------------------------------------------------------------------
 # 1) Upload & parse
@@ -223,7 +202,6 @@ def upload_contacts():
         "preview": records[:10],
     })
 
-
 # ---------------------------------------------------------------------------
 # 2) Templates
 # ---------------------------------------------------------------------------
@@ -249,7 +227,6 @@ def list_templates():
         return jsonify(data)
     except requests.RequestException as e:
         return jsonify({"error": str(e)}), 500
-
 
 @app.route("/api/templates", methods=["POST"])
 @login_required
@@ -301,16 +278,10 @@ def create_template():
     except requests.RequestException as e:
         return jsonify({"error": str(e)}), 500
 
-
 # ---------------------------------------------------------------------------
-# 3) Send bulk — one small batch per request, driven by client polling
+# 3) Broadcast sending
 # ---------------------------------------------------------------------------
 def _button_component(r, button_param):
-    """
-    Build the button component for a COPY_CODE button.
-    Meta requires sub_type = 'copy_code' (lowercase) and the coupon_code parameter.
-    Returns None if button_param is missing or the code is empty.
-    """
     if not button_param:
         return None
     if button_param.get("mode") == "column":
@@ -321,34 +292,23 @@ def _button_component(r, button_param):
         return None
     return {
         "type": "button",
-        "sub_type": "copy_code",          # ✅ Must be lowercase
+        "sub_type": "copy_code",
         "index": 0,
         "parameters": [{"type": "coupon_code", "coupon_code": code}],
     }
 
-
 def _send_one(r, phone_col, template_name, language, var_columns, button_param=None):
-    """Send a single templated message. Returns a campaign_log-shaped dict."""
     raw_phone = r.get(phone_col, "")
     phone = normalize_phone(raw_phone)
     now_str = datetime.now().strftime("%H:%M:%S")
 
     if not phone:
-        name_for_log = r.get(phone_col, "") or "unknown"
-        return {"phone": name_for_log, "status": "failed",
+        return {"phone": raw_phone or "unknown", "status": "failed",
                 "detail": "Invalid or missing phone number", "time": now_str}
 
-    # --- FALLBACK: if button_param is None but we know this template has a Copy Code button ---
-    # This ensures the button is always added for this template, even if frontend detection fails.
-    # You can remove this block once you're confident the frontend sends button_param correctly.
+    # Fallback for Copy Code button if frontend missed it
     if button_param is None and template_name == "uk_delivery_rates_promo":
-        # You can read the value from the row if you have a coupon_code column, or hardcode it.
-        # Here we assume the code is fixed "UK15DIS" (your template's example code).
-        # If your spreadsheet has a coupon_code column, you could use:
-        # button_param = {"mode": "column", "column": "coupon_code"}
         button_param = {"mode": "fixed", "value": "UK15DIS"}
-        print(f"🔧 FALLBACK: forced button_param for {template_name}: {button_param}")
-    # --------------------------------------------------------------------------------
 
     parameters = [{"type": "text", "text": str(r.get(col, ""))} for col in var_columns]
     rendered = ", ".join(str(r.get(col, "")) for col in var_columns) or template_name
@@ -370,10 +330,9 @@ def _send_one(r, phone_col, template_name, language, var_columns, button_param=N
 
     if button_param and not btn_component:
         return {"phone": phone, "status": "failed",
-                "detail": "Coupon code was empty for this row — message not sent", "time": now_str}
+                "detail": "Coupon code was empty for this row", "time": now_str}
 
-    # Debug: log the payload to server logs (Vercel console or local terminal)
-    print(f"🔍 Sending to {phone}: {json.dumps(payload, indent=2)}")
+    print(f"📤 Sending to {phone}: {json.dumps(payload, indent=2)}")
 
     try:
         resp = requests.post(
@@ -391,10 +350,7 @@ def _send_one(r, phone_col, template_name, language, var_columns, button_param=N
     except requests.RequestException as e:
         return {"phone": phone, "status": "failed", "detail": str(e), "time": now_str}
 
-
 def _advance_campaign(job_id):
-    """Process the next batch of a campaign. Returns the status payload the
-    frontend polls for, or None if the job_id doesn't exist."""
     campaign = get_campaign(job_id)
     if not campaign:
         return None
@@ -450,7 +406,6 @@ def _advance_campaign(job_id):
         "failed": failed, "log": log_entries, "log_count": processed,
     }
 
-
 @app.route("/api/send", methods=["POST"])
 @login_required
 def send_bulk():
@@ -464,9 +419,7 @@ def send_bulk():
     template_name = body.get("template_name", "").strip()
     language = body.get("language", "en_US")
     var_columns = body.get("var_columns", [])
-    button_param = body.get("button_param")  # {"mode":"fixed","value":...} or {"mode":"column","column":...}
-
-    print(f"🔍 Received button_param: {button_param}")
+    button_param = body.get("button_param")
 
     upload = get_upload(cache_id)
     if not upload:
@@ -476,9 +429,9 @@ def send_bulk():
     if not phone_col:
         return jsonify({"error": "phone_col is required"}), 400
     if button_param and button_param.get("mode") == "fixed" and not str(button_param.get("value", "")).strip():
-        return jsonify({"error": "Coupon code value is required for the Copy Code button"}), 400
+        return jsonify({"error": "Coupon code value is required"}), 400
     if button_param and button_param.get("mode") == "column" and not button_param.get("column"):
-        return jsonify({"error": "Coupon code column is required for the Copy Code button"}), 400
+        return jsonify({"error": "Coupon code column is required"}), 400
 
     records = upload["records"]
     job_id = uuid.uuid4().hex
@@ -487,7 +440,6 @@ def send_bulk():
     add_campaign_records(job_id, records)
 
     return jsonify({"job_id": job_id, "total": len(records)})
-
 
 @app.route("/api/send/<job_id>/step", methods=["POST"])
 @login_required
@@ -499,12 +451,9 @@ def send_step(job_id):
         return jsonify(result), 400
     return jsonify(result)
 
-
 @app.route("/api/status/<job_id>")
 @login_required
 def job_status(job_id):
-    """Read-only snapshot — does not advance the job. Used for resuming a
-    campaign that was left running in a previous browser session."""
     campaign = get_campaign(job_id)
     if not campaign:
         return jsonify({"error": "Unknown job id"}), 404
@@ -516,15 +465,13 @@ def job_status(job_id):
         "failed": campaign["failed"], "log": log[since:], "log_count": len(log),
     })
 
-
 # ---------------------------------------------------------------------------
-# 3b) Campaign history — list / detail / CSV export / retry
+# 3b) Campaign history
 # ---------------------------------------------------------------------------
 @app.route("/api/campaigns")
 @login_required
 def campaigns_list():
     return jsonify(get_campaigns())
-
 
 @app.route("/api/campaigns/<job_id>")
 @login_required
@@ -534,7 +481,6 @@ def campaign_detail(job_id):
         return jsonify({"error": "Unknown campaign"}), 404
     campaign["log"] = get_campaign_log(job_id)
     return jsonify(campaign)
-
 
 @app.route("/api/campaigns/<job_id>/export")
 @login_required
@@ -553,7 +499,6 @@ def campaign_export(job_id):
         mimetype="text/csv",
         headers={"Content-Disposition": f'attachment; filename="campaign_{job_id[:8]}_log.csv"'},
     )
-
 
 @app.route("/api/campaigns/<job_id>/retry", methods=["POST"])
 @login_required
@@ -575,7 +520,7 @@ def campaign_retry(job_id):
             except (TypeError, ValueError):
                 pass
     if not records:
-        return jsonify({"error": "No retryable failed messages found for this campaign"}), 400
+        return jsonify({"error": "No retryable failed messages found"}), 400
 
     var_columns = json.loads(campaign["var_columns"] or "[]")
     button_param = json.loads(campaign["button_param"]) if campaign.get("button_param") else None
@@ -587,9 +532,8 @@ def campaign_retry(job_id):
 
     return jsonify({"job_id": new_job_id, "total": len(records), "retried_from": job_id})
 
-
 # ---------------------------------------------------------------------------
-# 4) Webhook (receives incoming messages — saves to DB)
+# 4) Webhook (handles incoming messages, media, and statuses)
 # ---------------------------------------------------------------------------
 @app.route("/webhook", methods=["GET", "POST"])
 def webhook():
@@ -613,12 +557,34 @@ def webhook():
         if "messages" in value:
             for msg in value["messages"]:
                 sender = msg.get("from")
+                profile_name = msg.get("profile", {}).get("name")
+                # Extract text or media
                 text = msg.get("text", {}).get("body")
-                profile_name = msg.get("profile", {}).get("name")  # <-- capture name
-                if sender and text is not None:
-                    get_or_create_contact(sender, name=profile_name)  # <-- pass name
-                    save_message(phone=sender, direction='incoming', content=text,
-                                 status='sent', template_name=None)
+                image = msg.get("image", {})
+                document = msg.get("document", {})
+                media_type = None
+                media_id = None
+                content = text
+                if image:
+                    media_type = "image"
+                    media_id = image.get("id")
+                    content = "[Image]"
+                elif document:
+                    media_type = "document"
+                    media_id = document.get("id")
+                    content = f"[Document: {document.get('filename', 'file')}]"
+                if sender:
+                    get_or_create_contact(sender, name=profile_name)
+                    save_message(
+                        phone=sender,
+                        direction='incoming',
+                        content=content or "",
+                        template_name=None,
+                        status='sent',
+                        wamid=msg.get("id"),
+                        media_type=media_type,
+                        media_id=media_id,
+                    )
 
         if "statuses" in value:
             for st in value["statuses"]:
@@ -631,15 +597,13 @@ def webhook():
 
     return "OK", 200
 
-
 # ---------------------------------------------------------------------------
-# 5) Chat API (contacts, messages, reply)
+# 5) Chat API (including reply, forward, delete, search, media upload)
 # ---------------------------------------------------------------------------
 @app.route("/api/contacts")
 @login_required
 def get_contacts():
     return jsonify(get_all_contacts())
-
 
 @app.route("/api/messages/<phone>")
 @login_required
@@ -648,7 +612,170 @@ def get_messages(phone):
     mark_messages_read(phone)
     return jsonify(msgs)
 
+@app.route("/api/media/upload", methods=["POST"])
+@login_required
+def upload_media():
+    if "file" not in request.files:
+        return jsonify({"error": "No file provided"}), 400
+    f = request.files["file"]
+    if f.filename == "":
+        return jsonify({"error": "Empty filename"}), 400
 
+    mime_type, _ = mimetypes.guess_type(f.filename)
+    if not mime_type:
+        mime_type = "application/octet-stream"
+
+    files = {
+        "file": (f.filename, f.stream, mime_type),
+        "type": (None, mime_type),
+        "messaging_product": (None, "whatsapp"),
+    }
+    headers = {"Authorization": f"Bearer {ACCESS_TOKEN}"}
+    url = f"https://graph.facebook.com/{GRAPH_VERSION}/{PHONE_NUMBER_ID}/media"
+
+    try:
+        resp = requests.post(url, files=files, headers=headers)
+        data = resp.json()
+        if resp.status_code >= 400:
+            return jsonify({"error": data.get("error", data)}), resp.status_code
+        return jsonify({"media_id": data.get("id"), "mime_type": mime_type})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/messages/<int:msg_id>/reply", methods=["POST"])
+@login_required
+def reply_to_message(msg_id):
+    data = request.get_json(force=True)
+    phone = data.get("phone")
+    content = data.get("content", "").strip()
+    media_id = data.get("media_id")
+    media_type = data.get("media_type")  # "image", "document"
+
+    if not phone:
+        return jsonify({"error": "Phone required"}), 400
+    if not content and not media_id:
+        return jsonify({"error": "Either content or media is required"}), 400
+
+    original = get_message_by_id(msg_id)
+    if not original:
+        return jsonify({"error": "Message not found"}), 404
+
+    # Build payload
+    payload = {"messaging_product": "whatsapp", "to": phone}
+    if content:
+        payload["type"] = "text"
+        payload["text"] = {"body": content}
+    else:
+        payload["type"] = media_type or "image"
+        payload[media_type or "image"] = {"id": media_id}
+
+    try:
+        resp = requests.post(
+            f"{GRAPH_BASE}/{PHONE_NUMBER_ID}/messages",
+            headers=graph_headers(), json=payload, timeout=20,
+        )
+        result = resp.json()
+        if resp.status_code >= 400:
+            return jsonify({"error": result.get("error", {}).get("message", str(result))}), resp.status_code
+        wamid = (result.get("messages") or [{}])[0].get("id")
+        saved = save_message(
+            phone=phone,
+            direction='outgoing',
+            content=content or "",
+            template_name=None,
+            status='sent',
+            wamid=wamid,
+            reply_to_id=msg_id,
+            media_type=media_type if media_id else None,
+            media_id=media_id if media_id else None,
+        )
+        return jsonify({"success": True, "message": saved})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/messages/<int:msg_id>/forward", methods=["POST"])
+@login_required
+def forward_message(msg_id):
+    data = request.get_json(force=True)
+    target_phone = data.get("target_phone")
+    if not target_phone:
+        return jsonify({"error": "target_phone required"}), 400
+
+    original = get_message_by_id(msg_id)
+    if not original:
+        return jsonify({"error": "Message not found"}), 404
+
+    # Re-send the same content/media
+    payload = {"messaging_product": "whatsapp", "to": target_phone}
+    if original.get('media_id'):
+        payload["type"] = original.get('media_type', 'image')
+        payload[original.get('media_type', 'image')] = {"id": original['media_id']}
+    else:
+        payload["type"] = "text"
+        payload["text"] = {"body": original['content']}
+
+    try:
+        resp = requests.post(
+            f"{GRAPH_BASE}/{PHONE_NUMBER_ID}/messages",
+            headers=graph_headers(), json=payload, timeout=20,
+        )
+        result = resp.json()
+        if resp.status_code >= 400:
+            return jsonify({"error": result.get("error", {}).get("message", str(result))}), resp.status_code
+        wamid = (result.get("messages") or [{}])[0].get("id")
+        saved = save_message(
+            phone=target_phone,
+            direction='outgoing',
+            content=original['content'] or "",
+            template_name=None,
+            status='sent',
+            wamid=wamid,
+            media_type=original.get('media_type'),
+            media_id=original.get('media_id'),
+        )
+        return jsonify({"success": True, "message": saved})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/messages/<int:msg_id>/delete", methods=["DELETE"])
+@login_required
+def delete_message_endpoint(msg_id):
+    data = request.get_json(force=True) or {}
+    delete_for_everyone = data.get("delete_for_everyone", False)
+    phone = data.get("phone")
+
+    if delete_for_everyone and not phone:
+        return jsonify({"error": "phone required for delete for everyone"}), 400
+
+    if delete_for_everyone:
+        msg = get_message_by_id(msg_id)
+        if not msg or not msg.get('wamid'):
+            return jsonify({"error": "No wamid found"}), 400
+        delete_url = f"{GRAPH_BASE}/{PHONE_NUMBER_ID}/messages/{msg['wamid']}"
+        try:
+            resp = requests.delete(delete_url, headers=graph_headers())
+            if resp.status_code >= 400:
+                return jsonify({"error": "Meta delete failed"}), resp.status_code
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
+    success = delete_message(msg_id, delete_for_everyone)
+    if not success:
+        return jsonify({"error": "Message not found"}), 404
+    return jsonify({"success": True})
+
+@app.route("/api/search")
+@login_required
+def search():
+    q = request.args.get("q", "")
+    if len(q) < 2:
+        return jsonify({"contacts": [], "messages": []})
+    contacts, messages = search_messages(q)
+    return jsonify({"contacts": contacts, "messages": messages})
+
+# ---------------------------------------------------------------------------
+# Reply endpoint (existing, extended with reply_to_id and media)
+# ---------------------------------------------------------------------------
 @app.route("/api/reply", methods=["POST"])
 @login_required
 def reply():
@@ -659,11 +786,14 @@ def reply():
     template_name = data.get("template_name", "").strip()
     variables = data.get("variables", [])
     language = data.get("language", "en_US")
+    reply_to_id = data.get("reply_to_id")
+    media_id = data.get("media_id")
+    media_type = data.get("media_type")
 
     if not phone:
         return jsonify({"error": "Phone is required"}), 400
-    if message_type == "freeform" and not content:
-        return jsonify({"error": "Message content is required"}), 400
+    if message_type == "freeform" and not content and not media_id:
+        return jsonify({"error": "Message content or media is required"}), 400
     if message_type == "template" and not template_name:
         return jsonify({"error": "template_name required for template message"}), 400
 
@@ -671,18 +801,23 @@ def reply():
         last_in = get_last_incoming_message(phone)
         if last_in:
             last_time = datetime.fromisoformat(last_in['timestamp'])
-            # Compare with current UTC time (timezone-aware)
             time_diff = (datetime.now(timezone.utc) - last_time).total_seconds()
             if time_diff > 24 * 3600:
-                return jsonify({"error": "Cannot send free-form: 24-hour window expired. Use a template."}), 400
+                return jsonify({"error": "24-hour window expired. Use a template."}), 400
         else:
-            return jsonify({"error": "No prior conversation; free-form requires a recent incoming message. Use a template."}), 400
+            return jsonify({"error": "No prior conversation; use a template."}), 400
 
     payload = {"messaging_product": "whatsapp", "to": phone}
     if message_type == "freeform":
-        payload["type"] = "text"
-        payload["text"] = {"body": content}
-        stored_content = content
+        if content:
+            payload["type"] = "text"
+            payload["text"] = {"body": content}
+        elif media_id:
+            payload["type"] = media_type or "image"
+            payload[media_type or "image"] = {"id": media_id}
+        else:
+            return jsonify({"error": "No content"}), 400
+        stored_content = content or f"[{media_type}]"
     else:
         parameters = [{"type": "text", "text": str(v)} for v in variables]
         payload["type"] = "template"
@@ -700,20 +835,29 @@ def reply():
         if resp.status_code >= 400:
             error_msg = result.get("error", {}).get("message", str(result))
             save_message(phone, 'outgoing', stored_content,
-                         template_name if message_type == 'template' else None, status='failed')
+                         template_name if message_type == 'template' else None,
+                         status='failed', reply_to_id=reply_to_id)
             return jsonify({"error": error_msg}), resp.status_code
         wamid = (result.get("messages") or [{}])[0].get("id")
-        save_message(phone, 'outgoing', stored_content,
-                     template_name if message_type == 'template' else None,
-                     status='sent', wamid=wamid)
-        return jsonify({"success": True, "result": result})
+        saved = save_message(
+            phone=phone,
+            direction='outgoing',
+            content=stored_content,
+            template_name=template_name if message_type == 'template' else None,
+            status='sent',
+            wamid=wamid,
+            reply_to_id=reply_to_id,
+            media_type=media_type if media_id else None,
+            media_id=media_id if media_id else None,
+        )
+        return jsonify({"success": True, "result": result, "message": saved})
     except requests.RequestException as e:
         return jsonify({"error": str(e)}), 500
 
-
+# ---------------------------------------------------------------------------
+# Run
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 5000))
     debug_mode = os.getenv("FLASK_DEBUG", "false").lower() == "true"
-    if not login_configured():
-        print("WARNING: APP_USERNAME / APP_PASSWORD_HASH are not set — every page will return 503.")
     app.run(host="0.0.0.0", port=port, debug=debug_mode)

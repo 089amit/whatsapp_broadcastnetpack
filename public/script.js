@@ -1,17 +1,27 @@
 (() => {
+  // ===== State =====
   const state = {
-    template: null,      // { name, language, bodyText, varCount }
+    template: null,
     cacheId: null,
     columns: [],
     rowCount: 0,
     validCount: 0,
     phoneCol: null,
-    varColumns: [],      // ordered, one per {{n}}
+    varColumns: [],
     preview: [],
-    buttonParam: { mode: 'fixed', value: '', column: null }, // Copy Code button value
+    buttonParam: { mode: 'fixed', value: '', column: null },
   };
 
-  // ---------------- Rail / step navigation ----------------
+  // ===== Chat state =====
+  let currentContact = null;
+  let chatMessages = [];
+  let chatPollTimer = null;
+  let displayedMessageIds = new Set();
+  let replyTemplates = [];
+  let pendingFile = null;
+  let replyingTo = null;   // message id we're replying to
+
+  // ===== Navigation =====
   function goToStep(n) {
     document.querySelectorAll('.panel').forEach(p => p.classList.toggle('is-active', p.dataset.panel == n));
     document.querySelectorAll('.rail-step').forEach(s => {
@@ -23,7 +33,7 @@
     if (n === 4) renderSendSummary();
     if (n === 5) {
       loadContacts();
-      document.getElementById('messagesContainer').innerHTML = '<div class="hint">Choose a contact to start chatting</div>';
+      document.getElementById('messagesContainer').innerHTML = '<div class="hint">Choose a contact</div>';
       document.getElementById('chatHeader').innerHTML = '<span>Select a contact</span>';
       document.getElementById('replyArea').hidden = true;
       currentContact = null;
@@ -39,7 +49,7 @@
     btn.addEventListener('click', () => goToStep(Number(btn.dataset.back)));
   });
 
-  // ---------------- Step 1: Templates ----------------
+  // ===== Templates (Step 1) =====
   document.querySelectorAll('.tab').forEach(tab => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.tab').forEach(t => t.classList.toggle('is-active', t === tab));
@@ -58,11 +68,6 @@
       hasCopyCode: !!copyCodeExample,
       copyCodeExample: copyCodeExample || '',
     };
-    // Reset the button-parameter mapping whenever a different template is
-    // picked — a fixed value from a previous coupon template shouldn't
-    // silently carry over. Default to "fixed", prefilled with the template's
-    // own example code, since that's the common case (one code, same for
-    // everyone) and least likely to trip people up.
     state.buttonParam = { mode: 'fixed', value: copyCodeExample || '', column: null };
     document.querySelectorAll('.template-item').forEach(el => el.classList.toggle('is-selected', el.dataset.name === name));
     document.getElementById('selectedTemplateSummary').textContent = `Selected: ${name} (${language})`;
@@ -77,39 +82,31 @@
     try {
       const res = await fetch('/api/templates');
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || data.error || 'Failed to fetch templates');
+      if (!res.ok) throw new Error(data.error?.message || data.error || 'Failed to fetch');
       list.innerHTML = '';
       const templates = data.data || [];
       if (templates.length === 0) {
-        hint.textContent = 'No templates found on this WhatsApp Business Account yet.';
+        hint.textContent = 'No templates found.';
         return;
       }
-      hint.textContent = `${templates.length} template(s) found — click one to use it.`;
+      hint.textContent = `${templates.length} template(s) found — click one.`;
       templates.forEach(t => {
         const bodyComp = (t.components || []).find(c => c.type === 'BODY');
-        // ---- IMPROVED BUTTON DETECTION ----
         let copyCodeExample = '';
-        // Helper to find a COPY_CODE button inside any component
         const findCopyCode = (comp) => {
           if (!comp) return null;
-          // If comp itself is a button with type COPY_CODE
           if (comp.type === 'COPY_CODE') return comp;
-          // If comp has a 'buttons' array (from BUTTONS)
           if (comp.buttons && Array.isArray(comp.buttons)) {
             return comp.buttons.find(b => b.type === 'COPY_CODE');
           }
-          // If comp has a 'button' object (from BUTTON)
           if (comp.button && comp.button.type === 'COPY_CODE') {
             return comp.button;
           }
-          // If comp has a 'button' array (rare)
           if (comp.button && Array.isArray(comp.button)) {
             return comp.button.find(b => b.type === 'COPY_CODE');
           }
           return null;
         };
-
-        // Look through all components for a button container
         for (const comp of (t.components || [])) {
           if (comp.type === 'BUTTONS' || comp.type === 'BUTTON') {
             const btn = findCopyCode(comp);
@@ -119,7 +116,6 @@
             }
           }
         }
-        // If still not found, search all components recursively
         if (!copyCodeExample) {
           for (const comp of (t.components || [])) {
             const btn = findCopyCode(comp);
@@ -129,7 +125,6 @@
             }
           }
         }
-        // ---- END IMPROVED DETECTION ----
         const item = document.createElement('div');
         item.className = 'template-item';
         item.dataset.name = t.name;
@@ -137,17 +132,16 @@
         item.innerHTML = `
           <div>
             <div class="template-item-name">${t.name}</div>
-            <div class="hint">${t.language || ''}${bodyComp ? ' · ' + escapeHtml(bodyComp.text).slice(0, 60) : ''}${copyCodeExample ? ' · has Copy Code button' : ''}</div>
+            <div class="hint">${t.language || ''}${bodyComp ? ' · ' + escapeHtml(bodyComp.text).slice(0, 60) : ''}${copyCodeExample ? ' · has Copy Code' : ''}</div>
           </div>
           <span class="template-item-status ${statusClass}">${(t.status || 'unknown').toLowerCase()}</span>
         `;
         item.addEventListener('click', () => {
           if (t.status !== 'APPROVED') {
-            hint.textContent = `"${t.name}" is not approved yet (${t.status}). Pick an approved template.`;
+            hint.textContent = `"${t.name}" is not approved yet.`;
             hint.className = 'hint is-error';
             return;
           }
-          // Pass the detected example code (if any) to selectTemplate
           selectTemplate(t.name, t.language, bodyComp ? bodyComp.text : '', copyCodeExample);
         });
         list.appendChild(item);
@@ -163,7 +157,7 @@
     const hint = document.getElementById('templateCreateHint');
     const fd = new FormData(e.target);
     const payload = Object.fromEntries(fd.entries());
-    hint.textContent = 'Submitting to Meta…';
+    hint.textContent = 'Submitting…';
     hint.className = 'hint';
     try {
       const res = await fetch('/api/templates', {
@@ -172,8 +166,8 @@
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || JSON.stringify(data.error) || 'Failed to create template');
-      hint.textContent = 'Submitted — check the "Use existing" tab in a few minutes once Meta approves it.';
+      if (!res.ok) throw new Error(data.error?.message || 'Failed');
+      hint.textContent = 'Submitted – check "Use existing" in a few minutes.';
       hint.className = 'hint is-ok';
       e.target.reset();
     } catch (e2) {
@@ -184,7 +178,7 @@
 
   document.getElementById('toStep2').addEventListener('click', () => goToStep(2));
 
-  // ---------------- Step 2: Upload ----------------
+  // ===== Upload (Step 2) =====
   const dropzone = document.getElementById('dropzone');
   const fileInput = document.getElementById('fileInput');
 
@@ -213,17 +207,14 @@
       const res = await fetch('/api/upload', { method: 'POST', body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Upload failed');
-
       state.cacheId = data.cache_id;
       state.columns = data.columns;
       state.rowCount = data.row_count;
       state.validCount = data.valid_phone_count;
       state.phoneCol = data.phone_col_guess;
       state.preview = data.preview;
-
-      hint.textContent = `Loaded ${data.row_count} rows from ${file.name}.`;
+      hint.textContent = `Loaded ${data.row_count} rows.`;
       hint.className = 'hint is-ok';
-
       document.getElementById('uploadSummary').hidden = false;
       document.getElementById('statRows').textContent = data.row_count;
       document.getElementById('statValid').textContent = data.valid_phone_count;
@@ -248,7 +239,7 @@
 
   document.getElementById('toStep3').addEventListener('click', () => goToStep(3));
 
-  // ---------------- Step 3: Match columns ----------------
+  // ===== Match (Step 3) =====
   function renderMatchStep() {
     const phoneSelect = document.getElementById('phoneColSelect');
     phoneSelect.innerHTML = state.columns.map(c =>
@@ -274,19 +265,12 @@
       container.appendChild(row);
     }
     if (varCount === 0) {
-      container.innerHTML = '<div class="hint">This template has no variables — nothing to map.</div>';
+      container.innerHTML = '<div class="hint">No variables.</div>';
     }
-
     renderButtonParamRow();
     updateMessagePreview();
   }
 
-  // WhatsApp always requires a coupon-code value at send time for a Copy
-  // Code button, even when the code never changes — the template's own
-  // "example code" only satisfies Meta's approval review and is never
-  // actually sent. So if the selected template has one, this row lets the
-  // user either type one fixed code for the whole broadcast, or map it to a
-  // spreadsheet column (for per-recipient codes).
   function renderButtonParamRow() {
     let row = document.getElementById('buttonParamRow');
     if (!state.template || !state.template.hasCopyCode) {
@@ -307,14 +291,14 @@
       <span>Coupon code (Copy Code button)</span>
       <div class="var-map-row">
         <select id="buttonParamMode">
-          <option value="fixed" ${bp.mode === 'fixed' ? 'selected' : ''}>Same code for everyone</option>
-          <option value="column" ${bp.mode === 'column' ? 'selected' : ''}>From a spreadsheet column</option>
+          <option value="fixed" ${bp.mode === 'fixed' ? 'selected' : ''}>Same for everyone</option>
+          <option value="column" ${bp.mode === 'column' ? 'selected' : ''}>From a column</option>
         </select>
         <input type="text" id="buttonParamValue" placeholder="e.g. UK15DIS" value="${escapeHtml(bp.value || '')}"
                ${bp.mode !== 'fixed' ? 'hidden' : ''}>
         <select id="buttonParamColumn" ${bp.mode !== 'column' ? 'hidden' : ''}>${columnOptions}</select>
       </div>
-      <small>WhatsApp requires this value every time the template is sent, even though it's the same code Meta already has on file as the button's example.</small>
+      <small>Required by WhatsApp even if the code is always the same.</small>
     `;
     if (bp.mode === 'column' && !bp.column) state.buttonParam.column = state.columns[0] || null;
 
@@ -347,26 +331,26 @@
     if (state.template.hasCopyCode) {
       const bp = state.buttonParam;
       const code = bp.mode === 'fixed' ? bp.value : (state.preview[0][bp.column] ?? '');
-      text += `\n\n[Copy Code button → ${code || '(empty)'}]`;
+      text += `\n\n[Copy Code → ${code || '(empty)'}]`;
     }
     el.textContent = text;
   }
 
   document.getElementById('toStep4').addEventListener('click', () => goToStep(4));
 
-  // ---------------- Step 4: Send ----------------
+  // ===== Send (Step 4) =====
   function renderSendSummary() {
     const el = document.getElementById('sendSummary');
     let buttonLine = '';
     if (state.template?.hasCopyCode) {
       const bp = state.buttonParam;
       buttonLine = bp.mode === 'fixed'
-        ? `<br>Coupon code: <b>${escapeHtml(bp.value || '(empty)')}</b> (same for everyone)`
+        ? `<br>Coupon code: <b>${escapeHtml(bp.value || '(empty)')}</b> (fixed)`
         : `<br>Coupon code: from column <b>${escapeHtml(bp.column || '—')}</b> (per recipient)`;
     }
     el.innerHTML = `
       Template: <b>${escapeHtml(state.template?.name || '—')}</b><br>
-      Recipients: <b>${state.validCount}</b> of ${state.rowCount} rows have a valid phone number<br>
+      Recipients: <b>${state.validCount}</b> of ${state.rowCount} valid<br>
       Phone column: <b>${escapeHtml(state.phoneCol || '—')}</b>${buttonLine}
     `;
   }
@@ -393,8 +377,7 @@
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to start send job');
-
+      if (!res.ok) throw new Error(data.error || 'Failed to start');
       document.getElementById('progressBlock').hidden = false;
       document.getElementById('sendLog').innerHTML = '';
       document.getElementById('progSent').textContent = '0';
@@ -409,10 +392,6 @@
     }
   });
 
-  // There's no server-side background thread anymore — each call to
-  // /api/send/<jobId>/step processes one small batch and returns. This loop
-  // is what actually drives the broadcast forward, one batch at a time,
-  // for as long as this tab stays open.
   let stepping = false;
 
   function pollJob(jobId, { resumed = false } = {}) {
@@ -421,7 +400,7 @@
     if (!resumed) logEl.innerHTML = '';
 
     async function tick() {
-      if (stepping) return; // don't overlap calls if one is slow
+      if (stepping) return;
       stepping = true;
       try {
         const res = await fetch(`/api/send/${jobId}/step`, { method: 'POST' });
@@ -453,13 +432,10 @@
         stepping = false;
       }
     }
-
-    tick(); // kick off immediately instead of waiting for the first interval
+    tick();
     pollTimer = setInterval(tick, 900);
   }
 
-  // Resume a campaign that's still 'running' — e.g. the tab was closed
-  // mid-send. Loads the log already recorded, then keeps stepping it.
   async function resumeJob(jobId, total) {
     goToStep(4);
     document.getElementById('progressBlock').hidden = false;
@@ -484,7 +460,7 @@
         });
         logEl.scrollTop = logEl.scrollHeight;
       }
-    } catch (e) { /* fall through and just keep stepping */ }
+    } catch (e) { /* ignore */ }
     pollJob(jobId, { resumed: true });
   }
 
@@ -518,16 +494,16 @@
     }
   });
 
-  // ---------------- Campaign history (Step 6) ----------------
+  // ===== Campaign history (Step 6) =====
   async function loadCampaignHistory() {
     const container = document.getElementById('campaignHistoryList');
     container.innerHTML = '<div class="hint">Loading…</div>';
     try {
       const res = await fetch('/api/campaigns');
       const campaigns = await res.json();
-      if (!res.ok) throw new Error(campaigns.error || 'Failed to load campaign history');
+      if (!res.ok) throw new Error(campaigns.error || 'Failed');
       if (campaigns.length === 0) {
-        container.innerHTML = '<div class="hint">No campaigns sent yet.</div>';
+        container.innerHTML = '<div class="hint">No campaigns.</div>';
         return;
       }
       let html = '<table class="campaign-table"><thead><tr><th>Date</th><th>Template</th><th>Sent</th><th>Failed</th><th>Total</th><th>Status</th><th></th></tr></thead><tbody>';
@@ -542,9 +518,9 @@
             <td>${c.total}</td>
             <td>${escapeHtml(c.status)}</td>
             <td class="campaign-actions">
-              ${c.status === 'running' ? `<button class="btn btn-small" data-resume="${c.job_id}" data-total="${c.total}">Resume sending</button>` : ''}
-              <button class="btn btn-small" data-export="${c.job_id}">Export CSV</button>
-              ${c.failed > 0 ? `<button class="btn btn-small" data-retry="${c.job_id}">Retry failed</button>` : ''}
+              ${c.status === 'running' ? `<button class="btn btn-small" data-resume="${c.job_id}" data-total="${c.total}">Resume</button>` : ''}
+              <button class="btn btn-small" data-export="${c.job_id}">Export</button>
+              ${c.failed > 0 ? `<button class="btn btn-small" data-retry="${c.job_id}">Retry</button>` : ''}
             </td>
           </tr>`;
       });
@@ -582,7 +558,7 @@
           } catch (e) {
             alert(e.message);
             btn.disabled = false;
-            btn.textContent = 'Retry failed';
+            btn.textContent = 'Retry';
           }
         });
       });
@@ -591,21 +567,15 @@
     }
   }
 
-  // ---------------- Chat (Step 5) ----------------
-  let currentContact = null;
-  let chatMessages = [];
-  let chatPollTimer = null;
-  let replyTemplates = []; // [{name, language, bodyText, varCount}]
-  let displayedMessageIds = new Set();  // cache for incremental rendering
-
+  // ===== CHAT (Step 5) =====
   async function loadContacts() {
     const container = document.getElementById('contactList');
     try {
       const res = await fetch('/api/contacts');
       const contacts = await res.json();
-      if (!res.ok) throw new Error(contacts.error || 'Failed to fetch contacts');
+      if (!res.ok) throw new Error(contacts.error || 'Failed');
       if (contacts.length === 0) {
-        container.innerHTML = '<div class="hint">No conversations yet.</div>';
+        container.innerHTML = '<div class="hint">No conversations.</div>';
         return;
       }
       let html = '';
@@ -614,11 +584,15 @@
         const unreadBadge = c.unread > 0 ? `<span class="unread-badge">${c.unread}</span>` : '';
         html += `
           <div class="contact-item" data-phone="${escapeHtml(c.phone)}" data-name="${escapeHtml(displayName)}">
+            <div class="contact-avatar">${displayName.charAt(0).toUpperCase()}</div>
             <div class="contact-info">
-              <div class="contact-phone">${escapeHtml(displayName)}</div>
-              <div class="contact-last">${c.last_message_at ? new Date(c.last_message_at).toLocaleString() : ''}</div>
+              <div class="contact-name">${escapeHtml(displayName)}</div>
+              <div class="contact-preview">${c.last_message_at ? 'Last message' : ''}</div>
             </div>
-            ${unreadBadge}
+            <div class="contact-meta">
+              <div class="contact-time">${c.last_message_at ? new Date(c.last_message_at).toLocaleTimeString() : ''}</div>
+              ${unreadBadge}
+            </div>
           </div>
         `;
       });
@@ -640,20 +614,33 @@
     if (selectedEl) selectedEl.classList.add('selected');
 
     const displayName = name || phone;
-    document.getElementById('chatHeader').innerHTML = `<strong>${escapeHtml(displayName)}</strong>`;
+    document.getElementById('chatHeader').innerHTML = `
+      <div class="contact-avatar">${displayName.charAt(0).toUpperCase()}</div>
+      <div>
+        <div class="chat-name">${escapeHtml(displayName)}</div>
+        <div class="chat-status">Online</div>
+      </div>
+    `;
     document.getElementById('replyArea').hidden = false;
+    // Clear any reply state
+    replyingTo = null;
+    document.getElementById('replyQuote').hidden = true;
 
     if (chatPollTimer) clearInterval(chatPollTimer);
     await refreshMessages(phone);
     await loadTemplatesForReply();
-    chatPollTimer = setInterval(() => refreshMessages(phone), 5000);
+    chatPollTimer = setInterval(() => refreshMessages(phone), 1500);
+    // Request notification permission
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
   }
 
   async function refreshMessages(phone) {
     try {
       const res = await fetch(`/api/messages/${phone}`);
       const msgs = await res.json();
-      if (!res.ok) throw new Error(msgs.error || 'Failed to fetch messages');
+      if (!res.ok) throw new Error(msgs.error || 'Failed');
       chatMessages = msgs;
       updateMessagesIncremental(msgs);
     } catch (e) {
@@ -663,44 +650,48 @@
 
   function updateMessagesIncremental(newMsgs) {
     const container = document.getElementById('messagesContainer');
-    // If container is empty or we have no messages, render all
     if (!container.children.length || newMsgs.length === 0) {
       renderMessagesFull(newMsgs);
       return;
     }
 
-    // Get current message IDs from cache
     const currentIds = new Set(displayedMessageIds);
     const newIds = new Set(newMsgs.map(m => m.id));
 
-    // Find new messages (those not in currentIds)
     const newMessages = newMsgs.filter(m => !currentIds.has(m.id));
-
-    // Find messages that exist but might have status changed (update them)
     const existingMessages = newMsgs.filter(m => currentIds.has(m.id));
 
-    // Update statuses for existing messages
+    // Update statuses
     existingMessages.forEach(msg => {
       const msgEl = container.querySelector(`[data-msg-id="${msg.id}"]`);
       if (msgEl) {
         const statusEl = msgEl.querySelector('.msg-status');
         if (statusEl && msg.status) {
-          statusEl.textContent = msg.status;
           statusEl.className = `msg-status msg-status-${escapeHtml(msg.status)}`;
+          statusEl.textContent = msg.status === 'sent' ? '✓' : msg.status === 'delivered' ? '✓✓' : msg.status === 'read' ? '✓✓' : '';
+          if (msg.status === 'read') statusEl.style.color = '#53BDEB';
         }
       }
     });
 
     // Append new messages
     if (newMessages.length > 0) {
-      // Sort new messages by timestamp (they should already be sorted)
       newMessages.forEach(msg => {
         const el = createMessageElement(msg);
         container.appendChild(el);
         displayedMessageIds.add(msg.id);
       });
-      // Scroll to bottom only if new messages arrived
       container.scrollTop = container.scrollHeight;
+      // Desktop notification for incoming messages
+      if (newMessages.some(m => m.direction === 'incoming')) {
+        const contactName = document.querySelector('.chat-name')?.textContent || 'Unknown';
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification(`📩 ${contactName}`, {
+            body: newMessages.find(m => m.direction === 'incoming')?.content || 'New message',
+            icon: '/icons/icon-192.png'
+          });
+        }
+      }
     }
   }
 
@@ -725,38 +716,234 @@
     div.className = `message ${msg.direction === 'incoming' ? 'msg-incoming' : 'msg-outgoing'}`;
     div.dataset.msgId = msg.id;
 
+    // Reply quote
+    if (msg.reply_content) {
+      const quote = document.createElement('div');
+      quote.className = 'msg-reply-quote';
+      quote.textContent = `↩ ${msg.reply_content}`;
+      div.appendChild(quote);
+    }
+
     const content = document.createElement('div');
     content.className = 'msg-content';
-    content.textContent = msg.content;
+    // Check if it's media
+    if (msg.media_type && msg.media_id) {
+      if (msg.media_type === 'image') {
+        const img = document.createElement('img');
+        img.src = `https://graph.facebook.com/${GRAPH_VERSION}/${msg.media_id}/`; // you'd need a media download URL
+        img.style.maxWidth = '200px';
+        img.style.borderRadius = '4px';
+        content.appendChild(img);
+      } else {
+        content.textContent = `📎 ${msg.content || 'Document'}`;
+      }
+    } else {
+      content.textContent = msg.content;
+    }
     div.appendChild(content);
 
     const time = document.createElement('div');
     time.className = 'msg-time';
-    time.textContent = new Date(msg.timestamp).toLocaleString();
+    time.textContent = new Date(msg.timestamp).toLocaleTimeString();
     div.appendChild(time);
 
-    if (msg.template_name) {
-      const meta = document.createElement('div');
-      meta.className = 'msg-meta';
-      meta.textContent = `template: ${msg.template_name}`;
-      div.appendChild(meta);
+    if (msg.direction === 'outgoing' && msg.status) {
+      const status = document.createElement('span');
+      status.className = `msg-status msg-status-${escapeHtml(msg.status)}`;
+      status.textContent = msg.status === 'sent' ? '✓' : msg.status === 'delivered' ? '✓✓' : msg.status === 'read' ? '✓✓' : '';
+      if (msg.status === 'read') status.style.color = '#53BDEB';
+      time.appendChild(status);
     }
 
-    if (msg.direction === 'outgoing' && msg.status) {
-      const status = document.createElement('div');
-      status.className = `msg-status msg-status-${escapeHtml(msg.status)}`;
-      status.textContent = msg.status;
-      div.appendChild(status);
-    }
+    // Context menu (right-click) for actions
+    div.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      showMessageActions(msg.id, msg.phone, msg.content, msg.media_type);
+    });
 
     return div;
   }
 
+  // ===== Message Actions (Reply, Forward, Delete) =====
+  function showMessageActions(msgId, phone, content, mediaType) {
+    const actions = [
+      { label: 'Reply', action: () => setReplyTo(msgId) },
+      { label: 'Forward', action: () => forwardMessage(msgId) },
+      { label: 'Delete for me', action: () => deleteMessage(msgId, false) },
+      { label: 'Delete for everyone', action: () => deleteMessage(msgId, true) },
+    ];
+    // Simple modal
+    const modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:999;';
+    const menu = document.createElement('div');
+    menu.style.cssText = 'background:white;border-radius:8px;padding:8px;min-width:150px;box-shadow:0 4px 12px rgba(0,0,0,0.15);';
+    actions.forEach(a => {
+      const btn = document.createElement('button');
+      btn.textContent = a.label;
+      btn.style.cssText = 'display:block;width:100%;padding:8px 16px;border:none;background:none;text-align:left;cursor:pointer;font-size:14px;';
+      btn.addEventListener('click', () => {
+        document.body.removeChild(modal);
+        a.action();
+      });
+      menu.appendChild(btn);
+    });
+    modal.appendChild(menu);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) document.body.removeChild(modal);
+    });
+    document.body.appendChild(modal);
+  }
+
+  function setReplyTo(msgId) {
+    replyingTo = msgId;
+    document.getElementById('replyQuote').hidden = false;
+    document.getElementById('replyQuoteText').textContent = 'Replying to message...';
+    document.getElementById('replyInput').focus();
+  }
+
+  async function forwardMessage(msgId) {
+    const target = prompt('Enter phone number to forward to:');
+    if (!target) return;
+    try {
+      const res = await fetch(`/api/messages/${msgId}/forward`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_phone: normalizePhone(target) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Forward failed');
+      alert('Message forwarded!');
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  async function deleteMessage(msgId, forEveryone) {
+    if (!confirm(`Delete this message ${forEveryone ? 'for everyone' : 'for me'}?`)) return;
+    try {
+      const res = await fetch(`/api/messages/${msgId}/delete`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delete_for_everyone: forEveryone, phone: currentContact }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Delete failed');
+      // Remove from DOM
+      const el = document.querySelector(`[data-msg-id="${msgId}"]`);
+      if (el) el.remove();
+      displayedMessageIds.delete(msgId);
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  // ===== Send message with optimistic update =====
+  document.getElementById('sendReplyBtn').addEventListener('click', async () => {
+    const phone = currentContact;
+    if (!phone) {
+      alert('Select a contact first.');
+      return;
+    }
+
+    const input = document.getElementById('replyInput');
+    const content = input.value.trim();
+    const fileInput = document.getElementById('fileInputChat');
+    const file = fileInput.files[0];
+
+    if (!content && !file) {
+      alert('Enter a message or select a file.');
+      return;
+    }
+
+    // Optimistic message
+    const tempId = Date.now();
+    const optimisticMsg = {
+      id: tempId,
+      phone: phone,
+      direction: 'outgoing',
+      content: content || (file ? '[File]' : ''),
+      timestamp: new Date().toISOString(),
+      status: 'sent',
+      reply_to_id: replyingTo || null,
+    };
+    const container = document.getElementById('messagesContainer');
+    const el = createMessageElement(optimisticMsg);
+    container.appendChild(el);
+    displayedMessageIds.add(tempId);
+    container.scrollTop = container.scrollHeight;
+    input.value = '';
+    fileInput.value = '';
+    if (replyingTo) {
+      replyingTo = null;
+      document.getElementById('replyQuote').hidden = true;
+    }
+
+    try {
+      let media_id = null;
+      let media_type = null;
+      if (file) {
+        // Upload file
+        const formData = new FormData();
+        formData.append('file', file);
+        const uploadRes = await fetch('/api/media/upload', { method: 'POST', body: formData });
+        const uploadData = await uploadRes.json();
+        if (!uploadRes.ok) throw new Error(uploadData.error || 'Upload failed');
+        media_id = uploadData.media_id;
+        media_type = file.type.startsWith('image/') ? 'image' : 'document';
+      }
+
+      const payload = {
+        phone: phone,
+        type: 'freeform',
+        content: content,
+        reply_to_id: optimisticMsg.reply_to_id,
+        media_id: media_id,
+        media_type: media_type,
+      };
+      const res = await fetch('/api/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Send failed');
+
+      // Update the message with real id and wamid
+      if (data.message) {
+        const realMsg = data.message;
+        const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
+        if (el2) {
+          el2.dataset.msgId = realMsg.id;
+          displayedMessageIds.delete(tempId);
+          displayedMessageIds.add(realMsg.id);
+          // Update status if needed
+          const statusEl = el2.querySelector('.msg-status');
+          if (statusEl) {
+            statusEl.className = 'msg-status msg-status-sent';
+            statusEl.textContent = '✓';
+          }
+        }
+      }
+    } catch (e) {
+      alert(e.message);
+      // Optionally remove the optimistic message
+      const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
+      if (el2) el2.remove();
+      displayedMessageIds.delete(tempId);
+    }
+  });
+
+  // File picker for chat
+  document.getElementById('attachBtn').addEventListener('click', () => {
+    document.getElementById('fileInputChat').click();
+  });
+
+  // ===== Load templates for reply =====
   async function loadTemplatesForReply() {
     try {
       const res = await fetch('/api/templates');
       const data = await res.json();
-      if (!res.ok) throw new Error('Failed to fetch templates');
+      if (!res.ok) throw new Error('Failed');
       replyTemplates = (data.data || [])
         .filter(t => t.status === 'APPROVED')
         .map(t => {
@@ -774,7 +961,7 @@
       });
       renderReplyVarInputs();
     } catch (e) {
-      console.error('Template fetch error:', e);
+      console.error(e);
     }
   }
 
@@ -784,7 +971,7 @@
     const t = replyTemplates.find(x => x.name === name);
     container.innerHTML = '';
     if (!t || t.varCount === 0) {
-      if (t) container.innerHTML = '<div class="hint">This template has no variables.</div>';
+      if (t) container.innerHTML = '<div class="hint">No variables.</div>';
       return;
     }
     for (let i = 0; i < t.varCount; i++) {
@@ -808,64 +995,60 @@
     });
   });
 
-  document.getElementById('sendReplyBtn').addEventListener('click', async () => {
-    const phone = currentContact;
-    if (!phone) {
-      alert('Select a contact first.');
+  // ===== Search =====
+  document.getElementById('searchInput').addEventListener('input', async (e) => {
+    const q = e.target.value.trim();
+    if (q.length < 2) {
+      document.getElementById('searchResults').innerHTML = '';
       return;
     }
-    const typeBtn = document.querySelector('.reply-type-toggle .btn.is-active');
-    const type = typeBtn ? typeBtn.dataset.type : 'freeform';
-    const payload = { phone, type };
-    let clearInput = () => {};
-
-    if (type === 'freeform') {
-      const input = document.getElementById('replyInput');
-      const content = input.value.trim();
-      if (!content) {
-        alert('Please enter a message.');
-        return;
-      }
-      payload.content = content;
-      clearInput = () => { input.value = ''; };
-    } else {
-      const templateName = document.getElementById('templateNameSelect').value;
-      if (!templateName) {
-        alert('Please select a template.');
-        return;
-      }
-      const t = replyTemplates.find(x => x.name === templateName);
-      const varInputs = Array.from(document.querySelectorAll('.reply-var-input'));
-      if (varInputs.some(inp => !inp.value.trim())) {
-        alert('Please fill in every template variable.');
-        return;
-      }
-      payload.template_name = templateName;
-      payload.language = t ? t.language : 'en_US';
-      payload.variables = varInputs.map(inp => inp.value.trim());
-      clearInput = () => { varInputs.forEach(inp => { inp.value = ''; }); };
-    }
-
     try {
-      const res = await fetch('/api/reply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      let html = '';
+      if (data.contacts.length) {
+        html += '<div class="search-section"><strong>Contacts</strong>';
+        data.contacts.forEach(c => {
+          html += `<div class="search-result" data-phone="${c.phone}">${c.name || c.phone}</div>`;
+        });
+        html += '</div>';
+      }
+      if (data.messages.length) {
+        html += '<div class="search-section"><strong>Messages</strong>';
+        data.messages.forEach(m => {
+          html += `<div class="search-result" data-phone="${m.phone}">${m.content} (${m.phone})</div>`;
+        });
+        html += '</div>';
+      }
+      document.getElementById('searchResults').innerHTML = html;
+      document.querySelectorAll('.search-result').forEach(el => {
+        el.addEventListener('click', () => {
+          const phone = el.dataset.phone;
+          const name = phone; // you could fetch from contacts
+          openConversation(phone, name);
+          document.getElementById('searchResults').innerHTML = '';
+          document.getElementById('searchInput').value = '';
+        });
       });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to send');
-      clearInput();
-      await refreshMessages(phone);
-      await loadContacts();
     } catch (e) {
-      document.getElementById('replyHint').textContent = e.message;
-      document.getElementById('replyHint').className = 'hint is-error';
+      console.error(e);
     }
   });
 
+  // ===== Utility =====
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+
+  function normalizePhone(raw) {
+    let s = String(raw).replace(/[^\d+]/g, '');
+    if (s.startsWith('00')) s = '+' + s.slice(2);
+    if (!s.startsWith('+')) s = '+' + s;
+    return s;
+  }
+
+  // ===== Init =====
+  goToStep(1);
 })();

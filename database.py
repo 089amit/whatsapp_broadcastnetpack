@@ -1,23 +1,18 @@
 import os
 import json
 from datetime import datetime, timezone
-
 import psycopg
 from psycopg.rows import dict_row
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 
-
 def utc_now_iso():
-    """Timezone-aware UTC timestamp (includes an explicit +00:00 offset)."""
     return datetime.now(timezone.utc).isoformat()
-
 
 def get_db():
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL is not set.")
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
-
 
 def init_db():
     conn = get_db()
@@ -39,14 +34,29 @@ def init_db():
             timestamp TEXT,
             status TEXT,
             template_name TEXT,
-            wamid TEXT
+            wamid TEXT,
+            reply_to_id INTEGER,
+            deleted BOOLEAN DEFAULT FALSE,
+            media_type TEXT,
+            media_id TEXT,
+            media_url TEXT
         )
     ''')
-    c.execute('ALTER TABLE messages ADD COLUMN IF NOT EXISTS wamid TEXT')
+    # Add missing columns idempotently
+    for col, dtype in [
+        ('reply_to_id', 'INTEGER'),
+        ('deleted', 'BOOLEAN DEFAULT FALSE'),
+        ('media_type', 'TEXT'),
+        ('media_id', 'TEXT'),
+        ('media_url', 'TEXT')
+    ]:
+        c.execute(f"ALTER TABLE messages ADD COLUMN IF NOT EXISTS {col} {dtype}")
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_wamid ON messages(wamid)')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to_id)')
 
+    # Campaigns tables
     c.execute('''
         CREATE TABLE IF NOT EXISTS campaigns (
             job_id TEXT PRIMARY KEY,
@@ -78,7 +88,6 @@ def init_db():
         )
     ''')
     c.execute('CREATE INDEX IF NOT EXISTS idx_campaign_log_job ON campaign_log(job_id)')
-
     c.execute('''
         CREATE TABLE IF NOT EXISTS campaign_records (
             job_id TEXT,
@@ -97,13 +106,10 @@ def init_db():
             created_at TEXT
         )
     ''')
-
     conn.commit()
     conn.close()
 
-
 def get_or_create_contact(phone, name=None):
-    """Retrieve or create a contact, optionally updating the name."""
     conn = get_db()
     c = conn.cursor()
     c.execute('SELECT * FROM contacts WHERE phone = %s', (phone,))
@@ -116,26 +122,32 @@ def get_or_create_contact(phone, name=None):
         conn.close()
         return {'phone': phone, 'name': name, 'last_message_at': now}
     else:
-        # If a name is provided and differs, update it
         if name and row['name'] != name:
             c.execute('UPDATE contacts SET name = %s WHERE phone = %s', (name, phone))
             conn.commit()
         conn.close()
         return row
 
-
-def save_message(phone, direction, content, template_name=None, status='sent', wamid=None):
+def save_message(phone, direction, content, template_name=None, status='sent', wamid=None,
+                 reply_to_id=None, media_type=None, media_id=None, media_url=None):
     conn = get_db()
     c = conn.cursor()
     timestamp = utc_now_iso()
     c.execute('''
-        INSERT INTO messages (phone, direction, content, timestamp, status, template_name, wamid)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-    ''', (phone, direction, content, timestamp, status, template_name, wamid))
+        INSERT INTO messages (phone, direction, content, timestamp, status, template_name, wamid,
+                              reply_to_id, media_type, media_id, media_url)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    ''', (phone, direction, content, timestamp, status, template_name, wamid,
+          reply_to_id, media_type, media_id, media_url))
     c.execute('UPDATE contacts SET last_message_at = %s WHERE phone = %s', (timestamp, phone))
     conn.commit()
     conn.close()
-
+    # Return the inserted message
+    c2 = conn.cursor()
+    c2.execute('SELECT * FROM messages WHERE id = %s', (c.lastrowid,))
+    row = c2.fetchone()
+    conn.close()
+    return row
 
 def update_message_status_by_wamid(wamid, status):
     conn = get_db()
@@ -144,18 +156,39 @@ def update_message_status_by_wamid(wamid, status):
     conn.commit()
     conn.close()
 
+def get_message_by_id(msg_id):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('SELECT * FROM messages WHERE id = %s', (msg_id,))
+    row = c.fetchone()
+    conn.close()
+    return row
+
+def delete_message(msg_id, delete_for_everyone=False):
+    conn = get_db()
+    c = conn.cursor()
+    if delete_for_everyone:
+        c.execute('UPDATE messages SET deleted = TRUE, content = %s WHERE id = %s',
+                  ("[This message was deleted]", msg_id))
+    else:
+        c.execute('UPDATE messages SET deleted = TRUE WHERE id = %s', (msg_id,))
+    conn.commit()
+    conn.close()
+    return True
 
 def get_messages_for_contact(phone, limit=200):
     conn = get_db()
     c = conn.cursor()
     c.execute('''
-        SELECT * FROM messages WHERE phone = %s
-        ORDER BY timestamp ASC LIMIT %s
+        SELECT m.*, parent.content as reply_content, parent.phone as reply_phone
+        FROM messages m
+        LEFT JOIN messages parent ON m.reply_to_id = parent.id
+        WHERE m.phone = %s AND m.deleted = FALSE
+        ORDER BY m.timestamp ASC LIMIT %s
     ''', (phone, limit))
     rows = c.fetchall()
     conn.close()
     return rows
-
 
 def get_all_contacts():
     conn = get_db()
@@ -170,7 +203,6 @@ def get_all_contacts():
     conn.close()
     return rows
 
-
 def mark_messages_read(phone):
     conn = get_db()
     c = conn.cursor()
@@ -178,7 +210,6 @@ def mark_messages_read(phone):
               ('read', phone, 'incoming'))
     conn.commit()
     conn.close()
-
 
 def get_last_incoming_message(phone):
     conn = get_db()
@@ -191,7 +222,25 @@ def get_last_incoming_message(phone):
     conn.close()
     return row
 
+def search_messages(query):
+    conn = get_db()
+    c = conn.cursor()
+    # Search contacts
+    c.execute("SELECT phone, name FROM contacts WHERE name ILIKE %s OR phone ILIKE %s LIMIT 20",
+              (f"%{query}%", f"%{query}%"))
+    contacts = c.fetchall()
+    # Search messages
+    c.execute("""
+        SELECT id, phone, content, timestamp, direction
+        FROM messages
+        WHERE content ILIKE %s AND deleted = FALSE
+        ORDER BY timestamp DESC LIMIT 50
+    """, (f"%{query}%",))
+    messages = c.fetchall()
+    conn.close()
+    return contacts, messages
 
+# Uploads
 def save_upload(cache_id, columns, records, phone_col_guess):
     conn = get_db()
     c = conn.cursor()
@@ -202,7 +251,6 @@ def save_upload(cache_id, columns, records, phone_col_guess):
           len(records), utc_now_iso()))
     conn.commit()
     conn.close()
-
 
 def get_upload(cache_id):
     conn = get_db()
@@ -216,7 +264,7 @@ def get_upload(cache_id):
     row['records'] = json.loads(row['rows_json'])
     return row
 
-
+# Campaigns
 def create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, total,
                      button_param=None):
     conn = get_db()
@@ -231,7 +279,6 @@ def create_campaign(job_id, template_name, language, phone_col, var_columns, cac
     conn.commit()
     conn.close()
 
-
 def add_campaign_records(job_id, records):
     conn = get_db()
     c = conn.cursor()
@@ -241,7 +288,6 @@ def add_campaign_records(job_id, records):
     )
     conn.commit()
     conn.close()
-
 
 def get_campaign_records_batch(job_id, start_position, batch_size):
     conn = get_db()
@@ -254,7 +300,6 @@ def get_campaign_records_batch(job_id, start_position, batch_size):
     rows = c.fetchall()
     conn.close()
     return [{'position': r['position'], 'row': json.loads(r['row_json'])} for r in rows]
-
 
 def update_campaign_progress(job_id, processed, sent, failed, status=None):
     conn = get_db()
@@ -272,7 +317,6 @@ def update_campaign_progress(job_id, processed, sent, failed, status=None):
     conn.commit()
     conn.close()
 
-
 def finish_campaign(job_id):
     conn = get_db()
     c = conn.cursor()
@@ -280,7 +324,6 @@ def finish_campaign(job_id):
               ('done', utc_now_iso(), job_id))
     conn.commit()
     conn.close()
-
 
 def add_campaign_log(job_id, phone, status, detail, time, row=None):
     conn = get_db()
@@ -292,7 +335,6 @@ def add_campaign_log(job_id, phone, status, detail, time, row=None):
     conn.commit()
     conn.close()
 
-
 def get_campaigns():
     conn = get_db()
     c = conn.cursor()
@@ -301,7 +343,6 @@ def get_campaigns():
     conn.close()
     return rows
 
-
 def get_campaign(job_id):
     conn = get_db()
     c = conn.cursor()
@@ -309,7 +350,6 @@ def get_campaign(job_id):
     row = c.fetchone()
     conn.close()
     return row
-
 
 def get_campaign_log(job_id, only_failed=False):
     conn = get_db()
