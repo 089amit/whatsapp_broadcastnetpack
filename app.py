@@ -297,7 +297,18 @@ def _button_component(r, button_param):
         "parameters": [{"type": "coupon_code", "coupon_code": code}],
     }
 
-def _send_one(r, phone_col, template_name, language, var_columns, button_param=None):
+def _render_body_text(body_text, r, var_columns):
+    """Fill {{1}}, {{2}}, ... placeholders in a template's body text with this row's
+    values, so what's stored/shown in Chat matches what WhatsApp actually delivered."""
+    if not body_text:
+        return None
+    text = body_text
+    for i, col in enumerate(var_columns):
+        val = str(r.get(col, ""))
+        text = re.sub(r"\{\{\s*%d\s*\}\}" % (i + 1), lambda m, v=val: v, text)
+    return text
+
+def _send_one(r, phone_col, template_name, language, var_columns, button_param=None, body_text=None):
     raw_phone = r.get(phone_col, "")
     phone = normalize_phone(raw_phone)
     now_str = datetime.now().strftime("%H:%M:%S")
@@ -311,7 +322,14 @@ def _send_one(r, phone_col, template_name, language, var_columns, button_param=N
         button_param = {"mode": "fixed", "value": "UK15DIS"}
 
     parameters = [{"type": "text", "text": str(r.get(col, ""))} for col in var_columns]
-    rendered = ", ".join(str(r.get(col, "")) for col in var_columns) or template_name
+    # Prefer the real, rendered template body (what the recipient actually sees).
+    # Fall back to a comma-joined list of the values, and only to the bare
+    # template name if nothing else is available (e.g. very old campaigns).
+    rendered = (
+        _render_body_text(body_text, r, var_columns)
+        or (", ".join(str(r.get(col, "")) for col in var_columns) if var_columns else None)
+        or template_name
+    )
 
     payload = {
         "messaging_product": "whatsapp",
@@ -384,7 +402,8 @@ def _advance_campaign(job_id):
     for i, item in enumerate(batch):
         r = item["row"]
         entry = _send_one(r, campaign["phone_col"], campaign["template_name"],
-                           campaign["language"], var_columns, button_param)
+                           campaign["language"], var_columns, button_param,
+                           body_text=campaign.get("body_text"))
         add_campaign_log(job_id, entry["phone"], entry["status"], entry["detail"], entry["time"], row=r)
         log_entries.append(entry)
         processed += 1
@@ -420,6 +439,7 @@ def send_bulk():
     language = body.get("language", "en_US")
     var_columns = body.get("var_columns", [])
     button_param = body.get("button_param")
+    body_text = body.get("body_text")
 
     upload = get_upload(cache_id)
     if not upload:
@@ -436,7 +456,7 @@ def send_bulk():
     records = upload["records"]
     job_id = uuid.uuid4().hex
     create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, len(records),
-                     button_param=button_param)
+                     button_param=button_param, body_text=body_text)
     add_campaign_records(job_id, records)
 
     return jsonify({"job_id": job_id, "total": len(records)})
@@ -527,7 +547,7 @@ def campaign_retry(job_id):
     new_job_id = uuid.uuid4().hex
     create_campaign(new_job_id, campaign["template_name"], campaign["language"],
                      campaign["phone_col"], var_columns, campaign.get("cache_id"), len(records),
-                     button_param=button_param)
+                     button_param=button_param, body_text=campaign.get("body_text"))
     add_campaign_records(new_job_id, records)
 
     return jsonify({"job_id": new_job_id, "total": len(records), "retried_from": job_id})

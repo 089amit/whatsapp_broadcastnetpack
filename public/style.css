@@ -743,6 +743,105 @@ body {
 }
 .search-result:hover { background: #f0f0f0; }
 
+/* ========== LOGIN PAGE ========== */
+.login-body {
+  height: 100vh;
+  height: 100dvh;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(1200px 600px at 15% -10%, rgba(31,111,82,0.16), transparent 60%),
+    radial-gradient(900px 500px at 110% 110%, rgba(31,111,82,0.10), transparent 55%),
+    var(--rail-bg);
+  padding: 24px;
+  padding-top: calc(24px + env(safe-area-inset-top));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+
+.login-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--surface);
+  border-radius: 14px;
+  padding: 40px 32px 32px;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.35), 0 2px 8px rgba(0,0,0,0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+.login-brand .rail-mark { color: var(--accent); font-size: 18px; }
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.login-form .field { gap: 7px; }
+.login-form .field span:first-child { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.login-form input {
+  font-size: 15px;
+  padding: 12px 14px;
+  border-radius: 6px;
+}
+.login-form input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+.login-form .btn-large {
+  margin-top: 6px;
+  width: 100%;
+  border-radius: 6px;
+}
+.login-form .hint.is-error {
+  background: var(--warn-wash);
+  color: var(--warn);
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-weight: 500;
+  margin: -4px 0 0;
+}
+
+.login-warn {
+  background: var(--warn-wash);
+  color: var(--warn);
+  border-radius: 8px;
+  padding: 16px 18px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.login-warn code {
+  font-family: var(--mono);
+  background: rgba(0,0,0,0.06);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+
+@media (max-width: 480px) {
+  .login-card { padding: 32px 24px 26px; border-radius: 12px; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .login-card { background: var(--surface); box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+  .login-form input:focus { box-shadow: 0 0 0 3px rgba(37,211,102,0.15); }
+  .login-warn code { background: rgba(255,255,255,0.08); }
+}
+
 /* ========== RESPONSIVE ========== */
 @media (max-width: 800px) {
   html, body { height: 100%; }

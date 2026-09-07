@@ -442,6 +442,7 @@
           language: state.template.language,
           var_columns: state.varColumns,
           button_param: state.template.hasCopyCode ? state.buttonParam : null,
+          body_text: state.template.bodyText || null,
         }),
       });
       const data = await res.json();
@@ -743,20 +744,52 @@
     await loadTemplatesForReply();
     await loadContacts(); // refresh so the unread badge clears for this contact
     chatPollTimer = setInterval(() => refreshMessages(phone), 1500);
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
+    try {
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission();
+      }
+    } catch (err) {
+      console.warn('Notification permission request failed (non-fatal):', err);
+    }
+  }
+
+  // Some mobile/PWA contexts (Android Chrome running as an installed app) throw
+  // "Illegal constructor" on `new Notification()` and require going through the
+  // service worker instead. This never throws — a failed notification should
+  // never be allowed to take down the chat UI.
+  async function notifyUser(title, body) {
+    try {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      const opts = { body, icon: '/icons/icon-192.png' };
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.showNotification(title, opts);
+          return;
+        }
+      }
+      new Notification(title, opts);
+    } catch (err) {
+      console.warn('Notification failed (non-fatal):', err);
     }
   }
 
   async function refreshMessages(phone) {
+    let msgs;
     try {
       const res = await fetch(`/api/messages/${phone}`);
-      const msgs = await res.json();
+      msgs = await res.json();
       if (!res.ok) throw new Error(msgs.error || 'Failed');
-      chatMessages = msgs;
-      updateMessagesIncremental(msgs);
     } catch (e) {
       document.getElementById('messagesContainer').innerHTML = `<div class="hint is-error">${escapeHtml(e.message)}</div>`;
+      return;
+    }
+    chatMessages = msgs;
+    try {
+      updateMessagesIncremental(msgs);
+    } catch (err) {
+      // A rendering glitch should never wipe out messages that already loaded fine.
+      console.error('Failed to render new messages (non-fatal):', err);
     }
   }
 
@@ -803,12 +836,7 @@
       container.scrollTop = container.scrollHeight;
       if (newMessages.some(m => m.direction === 'incoming')) {
         const contactName = document.getElementById('chatName').textContent || 'Unknown';
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification(`📩 ${contactName}`, {
-            body: newMessages.find(m => m.direction === 'incoming')?.content || 'New message',
-            icon: '/icons/icon-192.png'
-          });
-        }
+        notifyUser(`📩 ${contactName}`, newMessages.find(m => m.direction === 'incoming')?.content || 'New message');
       }
     }
   }
@@ -893,7 +921,7 @@
   // ===== Message Actions =====
   function showMessageActions(msgId, phone, content, mediaType) {
     const actions = [
-      { label: 'Reply', action: () => setReplyTo(msgId) },
+      { label: 'Reply', action: () => setReplyTo(msgId, content, mediaType) },
       { label: 'Forward', action: () => forwardMessage(msgId) },
       { label: 'Delete for me', action: () => deleteMessage(msgId, false) },
       { label: 'Delete for everyone', action: () => deleteMessage(msgId, true) },
@@ -919,10 +947,16 @@
     document.body.appendChild(modal);
   }
 
-  function setReplyTo(msgId) {
+  function setReplyTo(msgId, content, mediaType) {
     replyingTo = msgId;
     document.getElementById('replyQuote').hidden = false;
-    document.getElementById('replyQuoteText').textContent = 'Replying to message...';
+    let preview = content || '';
+    if (mediaType && mediaType !== 'text') {
+      const icons = { image: '📷 Photo', document: '📎 Document', audio: '🎤 Audio', video: '🎥 Video' };
+      preview = icons[mediaType] || `📎 ${mediaType}`;
+    }
+    preview = (preview || '').slice(0, 80);
+    document.getElementById('replyQuoteText').textContent = preview || 'Replying to message';
     document.getElementById('replyInput').focus();
   }
 

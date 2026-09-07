@@ -65,6 +65,7 @@ def init_db():
             phone_col TEXT,
             var_columns TEXT,
             button_param TEXT,
+            body_text TEXT,
             cache_id TEXT,
             total INTEGER,
             processed INTEGER DEFAULT 0,
@@ -76,6 +77,7 @@ def init_db():
         )
     ''')
     c.execute('ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS button_param TEXT')
+    c.execute('ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS body_text TEXT')
     c.execute('''
         CREATE TABLE IF NOT EXISTS campaign_log (
             id SERIAL PRIMARY KEY,
@@ -270,15 +272,16 @@ def get_upload(cache_id):
 
 # Campaigns
 def create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, total,
-                     button_param=None):
+                     button_param=None, body_text=None):
     conn = get_db()
     c = conn.cursor()
     c.execute('''
         INSERT INTO campaigns (job_id, template_name, language, phone_col, var_columns,
-                                button_param, cache_id, total, created_at, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
+                                button_param, body_text, cache_id, total, created_at, status)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
     ''', (job_id, template_name, language, phone_col, json.dumps(var_columns),
           json.dumps(button_param) if button_param else None,
+          body_text,
           cache_id, total, utc_now_iso()))
     conn.commit()
     conn.close()
