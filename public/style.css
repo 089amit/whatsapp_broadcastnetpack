@@ -385,6 +385,7 @@ body {
 .contact-list-sidebar {
   width: 300px;
   flex-shrink: 0;
+  min-height: 0;
   background: var(--header-bg);
   border-right: 1px solid var(--border-light, #D1D7DB);
   display: flex;
@@ -457,6 +458,7 @@ body {
 
 .contact-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
@@ -556,6 +558,7 @@ body {
 /* ----- Chat Pane ----- */
 .chat-pane {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--chat-bg);
@@ -605,6 +608,7 @@ body {
 
 .messages-container {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding: 16px 6% 16px;
