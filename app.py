@@ -305,7 +305,29 @@ def create_template():
 # ---------------------------------------------------------------------------
 # 3) Send bulk — one small batch per request, driven by client polling
 # ---------------------------------------------------------------------------
-def _send_one(r, phone_col, template_name, language, var_columns):
+def _button_component(r, button_param):
+    """Build the 'button' components entry a Copy Code button needs at send
+    time. Meta always requires this parameter for a COPY_CODE button, even
+    when the coupon code is the same for every recipient — the template
+    builder's "example code" only satisfies Meta's approval review, it is
+    never actually sent. Returns None if button_param wasn't configured."""
+    if not button_param:
+        return None
+    if button_param.get("mode") == "column":
+        code = str(r.get(button_param.get("column", ""), "")).strip()
+    else:
+        code = str(button_param.get("value", "")).strip()
+    if not code:
+        return None
+    return {
+        "type": "button",
+        "sub_type": "COPY_CODE",
+        "index": 0,
+        "parameters": [{"type": "coupon_code", "coupon_code": code}],
+    }
+
+
+def _send_one(r, phone_col, template_name, language, var_columns, button_param=None):
     """Send a single templated message. Returns a campaign_log-shaped dict."""
     raw_phone = r.get(phone_col, "")
     phone = normalize_phone(raw_phone)
@@ -325,8 +347,18 @@ def _send_one(r, phone_col, template_name, language, var_columns):
         "type": "template",
         "template": {"name": template_name, "language": {"code": language}},
     }
+    components = []
     if parameters:
-        payload["template"]["components"] = [{"type": "body", "parameters": parameters}]
+        components.append({"type": "body", "parameters": parameters})
+    btn_component = _button_component(r, button_param)
+    if btn_component:
+        components.append(btn_component)
+    if components:
+        payload["template"]["components"] = components
+
+    if button_param and not btn_component:
+        return {"phone": phone, "status": "failed",
+                "detail": "Coupon code was empty for this row — message not sent", "time": now_str}
 
     try:
         resp = requests.post(
@@ -374,13 +406,14 @@ def _advance_campaign(job_id):
         }
 
     var_columns = json.loads(campaign["var_columns"] or "[]")
+    button_param = json.loads(campaign["button_param"]) if campaign.get("button_param") else None
     processed, sent, failed = campaign["processed"], campaign["sent"], campaign["failed"]
     log_entries = []
 
     for i, item in enumerate(batch):
         r = item["row"]
         entry = _send_one(r, campaign["phone_col"], campaign["template_name"],
-                           campaign["language"], var_columns)
+                           campaign["language"], var_columns, button_param)
         add_campaign_log(job_id, entry["phone"], entry["status"], entry["detail"], entry["time"], row=r)
         log_entries.append(entry)
         processed += 1
@@ -416,6 +449,7 @@ def send_bulk():
     template_name = body.get("template_name", "").strip()
     language = body.get("language", "en_US")
     var_columns = body.get("var_columns", [])
+    button_param = body.get("button_param")  # {"mode":"fixed","value":...} or {"mode":"column","column":...}
 
     upload = get_upload(cache_id)
     if not upload:
@@ -424,10 +458,15 @@ def send_bulk():
         return jsonify({"error": "template_name is required"}), 400
     if not phone_col:
         return jsonify({"error": "phone_col is required"}), 400
+    if button_param and button_param.get("mode") == "fixed" and not str(button_param.get("value", "")).strip():
+        return jsonify({"error": "Coupon code value is required for the Copy Code button"}), 400
+    if button_param and button_param.get("mode") == "column" and not button_param.get("column"):
+        return jsonify({"error": "Coupon code column is required for the Copy Code button"}), 400
 
     records = upload["records"]
     job_id = uuid.uuid4().hex
-    create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, len(records))
+    create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, len(records),
+                     button_param=button_param)
     add_campaign_records(job_id, records)
 
     return jsonify({"job_id": job_id, "total": len(records)})
@@ -522,9 +561,11 @@ def campaign_retry(job_id):
         return jsonify({"error": "No retryable failed messages found for this campaign"}), 400
 
     var_columns = json.loads(campaign["var_columns"] or "[]")
+    button_param = json.loads(campaign["button_param"]) if campaign.get("button_param") else None
     new_job_id = uuid.uuid4().hex
     create_campaign(new_job_id, campaign["template_name"], campaign["language"],
-                     campaign["phone_col"], var_columns, campaign.get("cache_id"), len(records))
+                     campaign["phone_col"], var_columns, campaign.get("cache_id"), len(records),
+                     button_param=button_param)
     add_campaign_records(new_job_id, records)
 
     return jsonify({"job_id": new_job_id, "total": len(records), "retried_from": job_id})

@@ -67,6 +67,9 @@ def init_db():
             language TEXT,
             phone_col TEXT,
             var_columns TEXT,      -- JSON list, e.g. ["name","order_id"]
+            button_param TEXT,     -- JSON, e.g. {"mode":"fixed","value":"UK15DIS"}
+                                    --      or  {"mode":"column","column":"coupon_code"}
+                                    -- null when the template has no button that needs one
             cache_id TEXT,
             total INTEGER,
             processed INTEGER DEFAULT 0,
@@ -77,6 +80,7 @@ def init_db():
             finished_at TEXT
         )
     ''')
+    c.execute('ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS button_param TEXT')
     c.execute('''
         CREATE TABLE IF NOT EXISTS campaign_log (
             id SERIAL PRIMARY KEY,
@@ -236,14 +240,20 @@ def get_upload(cache_id):
 # ---------------------------------------------------------------------------
 # Campaign (broadcast job) persistence — history, export, retry, resume
 # ---------------------------------------------------------------------------
-def create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, total):
+def create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, total,
+                     button_param=None):
+    """button_param, when the template has a Copy Code button, is a dict:
+    {"mode": "fixed", "value": "UK15DIS"} to send the same code to everyone, or
+    {"mode": "column", "column": "coupon_code"} to read it per-row from the sheet.
+    Pass None for templates with no button that needs a send-time value."""
     conn = get_db()
     c = conn.cursor()
     c.execute('''
         INSERT INTO campaigns (job_id, template_name, language, phone_col, var_columns,
-                                cache_id, total, created_at, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'queued')
+                                button_param, cache_id, total, created_at, status)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
     ''', (job_id, template_name, language, phone_col, json.dumps(var_columns),
+          json.dumps(button_param) if button_param else None,
           cache_id, total, utc_now_iso()))
     conn.commit()
     conn.close()

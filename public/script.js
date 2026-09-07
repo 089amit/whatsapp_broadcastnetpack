@@ -8,6 +8,7 @@
     phoneCol: null,
     varColumns: [],      // ordered, one per {{n}}
     preview: [],
+    buttonParam: { mode: 'fixed', value: '', column: null }, // Copy Code button value
   };
 
   // ---------------- Rail / step navigation ----------------
@@ -51,8 +52,18 @@
     return new Set(matches).size;
   }
 
-  function selectTemplate(name, language, bodyText) {
-    state.template = { name, language, bodyText: bodyText || '', varCount: countVars(bodyText || '') };
+  function selectTemplate(name, language, bodyText, copyCodeExample) {
+    state.template = {
+      name, language, bodyText: bodyText || '', varCount: countVars(bodyText || ''),
+      hasCopyCode: !!copyCodeExample,
+      copyCodeExample: copyCodeExample || '',
+    };
+    // Reset the button-parameter mapping whenever a different template is
+    // picked — a fixed value from a previous coupon template shouldn't
+    // silently carry over. Default to "fixed", prefilled with the template's
+    // own example code, since that's the common case (one code, same for
+    // everyone) and least likely to trip people up.
+    state.buttonParam = { mode: 'fixed', value: copyCodeExample || '', column: null };
     document.querySelectorAll('.template-item').forEach(el => el.classList.toggle('is-selected', el.dataset.name === name));
     document.getElementById('selectedTemplateSummary').textContent = `Selected: ${name} (${language})`;
     document.getElementById('toStep2').disabled = false;
@@ -76,6 +87,9 @@
       hint.textContent = `${templates.length} template(s) found — click one to use it.`;
       templates.forEach(t => {
         const bodyComp = (t.components || []).find(c => c.type === 'BODY');
+        const buttonsComp = (t.components || []).find(c => c.type === 'BUTTONS');
+        const copyCodeButton = buttonsComp && (buttonsComp.buttons || []).find(b => b.type === 'COPY_CODE');
+        const copyCodeExample = copyCodeButton && copyCodeButton.example ? copyCodeButton.example[0] : '';
         const item = document.createElement('div');
         item.className = 'template-item';
         item.dataset.name = t.name;
@@ -83,7 +97,7 @@
         item.innerHTML = `
           <div>
             <div class="template-item-name">${t.name}</div>
-            <div class="hint">${t.language || ''}${bodyComp ? ' · ' + escapeHtml(bodyComp.text).slice(0, 60) : ''}</div>
+            <div class="hint">${t.language || ''}${bodyComp ? ' · ' + escapeHtml(bodyComp.text).slice(0, 60) : ''}${copyCodeButton ? ' · has Copy Code button' : ''}</div>
           </div>
           <span class="template-item-status ${statusClass}">${(t.status || 'unknown').toLowerCase()}</span>
         `;
@@ -93,7 +107,7 @@
             hint.className = 'hint is-error';
             return;
           }
-          selectTemplate(t.name, t.language, bodyComp ? bodyComp.text : '');
+          selectTemplate(t.name, t.language, bodyComp ? bodyComp.text : '', copyCodeExample);
         });
         list.appendChild(item);
       });
@@ -221,7 +235,64 @@
     if (varCount === 0) {
       container.innerHTML = '<div class="hint">This template has no variables — nothing to map.</div>';
     }
+
+    renderButtonParamRow();
     updateMessagePreview();
+  }
+
+  // WhatsApp always requires a coupon-code value at send time for a Copy
+  // Code button, even when the code never changes — the template's own
+  // "example code" only satisfies Meta's approval review and is never
+  // actually sent. So if the selected template has one, this row lets the
+  // user either type one fixed code for the whole broadcast, or map it to a
+  // spreadsheet column (for per-recipient codes).
+  function renderButtonParamRow() {
+    let row = document.getElementById('buttonParamRow');
+    if (!state.template || !state.template.hasCopyCode) {
+      if (row) row.remove();
+      return;
+    }
+    if (!row) {
+      row = document.createElement('div');
+      row.id = 'buttonParamRow';
+      row.className = 'field field-wide';
+      document.getElementById('varMapContainer').insertAdjacentElement('afterend', row);
+    }
+    const bp = state.buttonParam;
+    const columnOptions = state.columns.map(c =>
+      `<option value="${escapeHtml(c)}" ${bp.column === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
+    ).join('');
+    row.innerHTML = `
+      <span>Coupon code (Copy Code button)</span>
+      <div class="var-map-row">
+        <select id="buttonParamMode">
+          <option value="fixed" ${bp.mode === 'fixed' ? 'selected' : ''}>Same code for everyone</option>
+          <option value="column" ${bp.mode === 'column' ? 'selected' : ''}>From a spreadsheet column</option>
+        </select>
+        <input type="text" id="buttonParamValue" placeholder="e.g. UK15DIS" value="${escapeHtml(bp.value || '')}"
+               ${bp.mode !== 'fixed' ? 'hidden' : ''}>
+        <select id="buttonParamColumn" ${bp.mode !== 'column' ? 'hidden' : ''}>${columnOptions}</select>
+      </div>
+      <small>WhatsApp requires this value every time the template is sent, even though it's the same code Meta already has on file as the button's example.</small>
+    `;
+    if (bp.mode === 'column' && !bp.column) state.buttonParam.column = state.columns[0] || null;
+
+    const modeSelect = row.querySelector('#buttonParamMode');
+    const valueInput = row.querySelector('#buttonParamValue');
+    const columnSelect = row.querySelector('#buttonParamColumn');
+
+    modeSelect.addEventListener('change', () => {
+      state.buttonParam.mode = modeSelect.value;
+      valueInput.hidden = modeSelect.value !== 'fixed';
+      columnSelect.hidden = modeSelect.value !== 'column';
+      if (modeSelect.value === 'column' && !state.buttonParam.column) {
+        state.buttonParam.column = state.columns[0] || null;
+        columnSelect.value = state.buttonParam.column;
+      }
+      updateMessagePreview();
+    });
+    valueInput.addEventListener('input', () => { state.buttonParam.value = valueInput.value; updateMessagePreview(); });
+    columnSelect.addEventListener('change', () => { state.buttonParam.column = columnSelect.value; updateMessagePreview(); });
   }
 
   function updateMessagePreview() {
@@ -232,6 +303,11 @@
       const val = state.preview[0][col] ?? '';
       text = text.replace(new RegExp(`\\{\\{\\s*${i + 1}\\s*\\}\\}`, 'g'), String(val));
     });
+    if (state.template.hasCopyCode) {
+      const bp = state.buttonParam;
+      const code = bp.mode === 'fixed' ? bp.value : (state.preview[0][bp.column] ?? '');
+      text += `\n\n[Copy Code button → ${code || '(empty)'}]`;
+    }
     el.textContent = text;
   }
 
@@ -240,10 +316,17 @@
   // ---------------- Step 4: Send ----------------
   function renderSendSummary() {
     const el = document.getElementById('sendSummary');
+    let buttonLine = '';
+    if (state.template?.hasCopyCode) {
+      const bp = state.buttonParam;
+      buttonLine = bp.mode === 'fixed'
+        ? `<br>Coupon code: <b>${escapeHtml(bp.value || '(empty)')}</b> (same for everyone)`
+        : `<br>Coupon code: from column <b>${escapeHtml(bp.column || '—')}</b> (per recipient)`;
+    }
     el.innerHTML = `
       Template: <b>${escapeHtml(state.template?.name || '—')}</b><br>
       Recipients: <b>${state.validCount}</b> of ${state.rowCount} rows have a valid phone number<br>
-      Phone column: <b>${escapeHtml(state.phoneCol || '—')}</b>
+      Phone column: <b>${escapeHtml(state.phoneCol || '—')}</b>${buttonLine}
     `;
   }
 
@@ -265,6 +348,7 @@
           template_name: state.template.name,
           language: state.template.language,
           var_columns: state.varColumns,
+          button_param: state.template.hasCopyCode ? state.buttonParam : null,
         }),
       });
       const data = await res.json();
