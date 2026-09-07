@@ -39,6 +39,9 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+html, body {
+  overscroll-behavior-y: contain;
+}
 body {
   margin: 0;
   font-family: var(--sans);
@@ -455,6 +458,16 @@ body {
 .contact-list {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.pull-refresh-indicator {
+  height: 0;
+  overflow: hidden;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary, #667781);
+  transition: height 0.15s ease;
+  flex-shrink: 0;
 }
 .contact-item {
   display: flex;
@@ -593,6 +606,7 @@ body {
 .messages-container {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding: 16px 6% 16px;
   display: flex;
   flex-direction: column;
@@ -665,6 +679,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
 }
 .reply-quote {
   background: #e9edef;

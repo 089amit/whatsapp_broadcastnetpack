@@ -92,6 +92,11 @@
       s.classList.toggle('is-active', stepNum === n);
       s.classList.toggle('is-done', stepNum < n);
     });
+    // The CSS has a whole ".stage.chat-stage" ruleset for the full-screen,
+    // properly height-contained chat layout (it's what keeps the reply box
+    // pinned to the bottom instead of floating below the message list) —
+    // but nothing was ever adding/removing that class. Fixed here.
+    document.getElementById('mainStage').classList.toggle('chat-stage', n === 5);
     if (n === 3) renderMatchStep();
     if (n === 4) renderSendSummary();
     if (n === 5) {
@@ -719,6 +724,7 @@
   });
 
   async function openConversation(phone, name) {
+    const isNewContact = currentContact !== phone;
     currentContact = phone;
     document.getElementById('chatContainer').classList.add('conv-open');
     document.querySelectorAll('.contact-item').forEach(el => el.classList.remove('selected'));
@@ -740,6 +746,20 @@
     document.getElementById('replyQuote').hidden = true;
 
     if (chatPollTimer) clearInterval(chatPollTimer);
+
+    if (isNewContact) {
+      // Without this, messagesContainer still has the previous contact's
+      // bubbles in it and displayedMessageIds still has their ids. The new
+      // contact's whole history then looks "new" (none of its ids were seen
+      // before), so it gets appended *underneath* the old messages instead
+      // of replacing them (the "chats merging" bug), and every one of those
+      // incoming messages fires a notification (the "notification on every
+      // click" bug) even though they're old, already-read history.
+      displayedMessageIds.clear();
+      chatMessages = [];
+      document.getElementById('messagesContainer').innerHTML = '';
+    }
+
     await refreshMessages(phone);
     await loadTemplatesForReply();
     await loadContacts(); // refresh so the unread badge clears for this contact
@@ -1210,6 +1230,67 @@
     if (!s.startsWith('+')) s = '+' + s;
     return s;
   }
+
+  // ===== Pull-to-refresh (contact list + open conversation) =====
+  // There's no native pull-to-refresh in an installed/standalone PWA, so
+  // swiping down did nothing. This adds a small, real one.
+  function attachPullToRefresh(el, onRefresh) {
+    if (!el || !el.parentNode) return;
+    let startY = 0, pulling = false, refreshing = false;
+    const indicator = document.createElement('div');
+    indicator.className = 'pull-refresh-indicator';
+    indicator.textContent = '↓ Pull to refresh';
+    el.parentNode.insertBefore(indicator, el);
+
+    el.addEventListener('touchstart', (e) => {
+      pulling = el.scrollTop <= 0;
+      startY = e.touches[0].clientY;
+    }, { passive: true });
+
+    el.addEventListener('touchmove', (e) => {
+      if (!pulling || refreshing || el.scrollTop > 0) return;
+      const dy = e.touches[0].clientY - startY;
+      if (dy > 0) {
+        const h = Math.min(dy, 60);
+        indicator.style.height = h + 'px';
+        indicator.textContent = dy > 60 ? '↑ Release to refresh' : '↓ Pull to refresh';
+      }
+    }, { passive: true });
+
+    el.addEventListener('touchend', async () => {
+      if (!pulling) return;
+      const h = parseInt(indicator.style.height || '0', 10);
+      pulling = false;
+      if (h > 60 && !refreshing) {
+        refreshing = true;
+        indicator.textContent = 'Refreshing…';
+        try { await onRefresh(); } finally { refreshing = false; }
+      }
+      indicator.style.height = '0';
+    });
+  }
+
+  attachPullToRefresh(document.getElementById('contactList'), loadContacts);
+  attachPullToRefresh(document.getElementById('messagesContainer'), () => (
+    currentContact ? refreshMessages(currentContact) : Promise.resolve()
+  ));
+
+  // ===== Back-gesture handling =====
+  // This is a single-page app with no real per-step URLs, so a system/browser
+  // back gesture (like the swipe-back used on mobile) had nothing of its own
+  // to undo — it fell through to the browser, which reloaded index.html and
+  // dropped the user back on Step 1 instead of just closing the open chat.
+  // Pushing one buffer history entry and re-pushing it on every "pop" means
+  // that gesture is always caught here first: if a conversation is open it
+  // closes back to the chat list, otherwise nothing happens — either way the
+  // app itself is never actually navigated away from.
+  history.pushState({ app: true }, '', location.href);
+  window.addEventListener('popstate', () => {
+    if (currentContact) {
+      document.getElementById('chatBackBtn').click();
+    }
+    history.pushState({ app: true }, '', location.href);
+  });
 
   // ===== Init =====
   goToStep(1);
