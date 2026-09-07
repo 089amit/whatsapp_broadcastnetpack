@@ -16,9 +16,54 @@
   let currentContact = null;
   let chatMessages = [];
   let chatPollTimer = null;
+  let contactPollTimer = null;
   let displayedMessageIds = new Set();
   let replyTemplates = [];
   let replyingTo = null;
+  let allContacts = [];
+  let contactFilter = 'all';
+
+  // ===== Utility: time / date formatting for chat list =====
+  function formatContactTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const now = new Date();
+    const isToday = d.toDateString() === now.toDateString();
+    if (isToday) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    const sameYear = d.getFullYear() === now.getFullYear();
+    return d.toLocaleDateString([], sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function formatDayDivider(iso) {
+    const d = new Date(iso);
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) return 'Today';
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString([], { month: 'long', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  }
+
+  function contactPreviewHtml(c) {
+    if (!c.last_content && !c.last_media_type) return '<span style="opacity:.6">No messages yet</span>';
+    let text = c.last_content || '';
+    if (c.last_media_type && c.last_media_type !== 'text') {
+      const icons = { image: '📷 Photo', document: '📎 Document', audio: '🎤 Audio', video: '🎥 Video' };
+      text = icons[c.last_media_type] || `📎 ${c.last_media_type}`;
+    }
+    text = escapeHtml(text || '').slice(0, 60);
+    let tick = '';
+    if (c.last_direction === 'outgoing') {
+      const statusIcon = c.last_status === 'read' ? '✓✓' : c.last_status === 'delivered' ? '✓✓' : '✓';
+      const tickColor = c.last_status === 'read' ? 'color:#53BDEB;' : '';
+      tick = `<span class="preview-tick" style="${tickColor}">${statusIcon}</span>`;
+      return `${tick}<span>${text}</span>`;
+    }
+    return `<span>${text}</span>`;
+  }
 
   // ===== Utility: Generate consistent colour from string =====
   function stringToColor(str) {
@@ -51,14 +96,18 @@
     if (n === 4) renderSendSummary();
     if (n === 5) {
       loadContacts();
+      document.getElementById('chatContainer').classList.remove('conv-open');
       document.getElementById('messagesContainer').innerHTML = '<div class="hint">Choose a contact</div>';
       document.getElementById('chatName').textContent = 'Select a contact';
       document.getElementById('chatStatus').textContent = 'Click a conversation';
       document.getElementById('replyArea').hidden = true;
       currentContact = null;
+      if (contactPollTimer) clearInterval(contactPollTimer);
+      contactPollTimer = setInterval(() => { if (!currentContact) loadContacts(); }, 4000);
     }
     if (n === 6) loadCampaignHistory();
     if (n !== 5 && chatPollTimer) { clearInterval(chatPollTimer); chatPollTimer = null; }
+    if (n !== 5 && contactPollTimer) { clearInterval(contactPollTimer); contactPollTimer = null; }
   }
 
   document.querySelectorAll('.rail-step').forEach(btn => {
@@ -593,44 +642,84 @@
       const res = await fetch('/api/contacts');
       const contacts = await res.json();
       if (!res.ok) throw new Error(contacts.error || 'Failed');
-      if (contacts.length === 0) {
-        container.innerHTML = '<div class="hint">No conversations.</div>';
-        return;
-      }
-      let html = '';
-      contacts.forEach(c => {
-        const displayName = c.name || c.phone;
-        const color = stringToColor(displayName);
-        const initials = getInitials(displayName);
-        const unreadBadge = c.unread > 0 ? `<span class="unread-badge">${c.unread}</span>` : '';
-        const lastMsg = c.last_message_at ? new Date(c.last_message_at).toLocaleString() : '';
-        html += `
-          <div class="contact-item" data-phone="${escapeHtml(c.phone)}" data-name="${escapeHtml(displayName)}">
-            <div class="contact-avatar" style="background: ${color};">${initials}</div>
-            <div class="contact-info">
-              <div class="contact-name">${escapeHtml(displayName)}</div>
-              <div class="contact-preview">${escapeHtml(c.phone)}</div>
-            </div>
-            <div class="contact-meta">
-              <div class="contact-time">${lastMsg}</div>
-              ${unreadBadge}
-            </div>
-          </div>
-        `;
-      });
-      container.innerHTML = html;
-      container.querySelectorAll('.contact-item').forEach(el => {
-        el.addEventListener('click', () => {
-          openConversation(el.dataset.phone, el.dataset.name);
-        });
-      });
+      allContacts = contacts;
+      renderContactList();
     } catch (e) {
       container.innerHTML = `<div class="hint is-error">${escapeHtml(e.message)}</div>`;
     }
   }
 
+  function renderContactList() {
+    const container = document.getElementById('contactList');
+    const unreadCount = allContacts.filter(c => c.unread > 0).length;
+    const badge = document.getElementById('unreadFilterCount');
+    if (unreadCount > 0) {
+      badge.textContent = unreadCount;
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+
+    const list = contactFilter === 'unread' ? allContacts.filter(c => c.unread > 0) : allContacts;
+
+    if (list.length === 0) {
+      container.innerHTML = contactFilter === 'unread'
+        ? '<div class="hint" style="padding:20px 16px;">No unread chats.</div>'
+        : '<div class="hint" style="padding:20px 16px;">No conversations yet.</div>';
+      return;
+    }
+
+    let html = '';
+    list.forEach(c => {
+      const displayName = c.name || c.phone;
+      const color = stringToColor(displayName);
+      const initials = getInitials(displayName);
+      const isUnread = c.unread > 0;
+      const unreadBadge = isUnread ? `<span class="unread-badge">${c.unread > 99 ? '99+' : c.unread}</span>` : '';
+      const timeLabel = formatContactTime(c.last_message_at);
+      html += `
+        <div class="contact-item${isUnread ? ' is-unread' : ''}${c.phone === currentContact ? ' selected' : ''}" data-phone="${escapeHtml(c.phone)}" data-name="${escapeHtml(displayName)}">
+          <div class="contact-avatar" style="background: ${color};">${initials}</div>
+          <div class="contact-info">
+            <div class="contact-info-row">
+              <div class="contact-name">${escapeHtml(displayName)}</div>
+              <div class="contact-time">${timeLabel}</div>
+            </div>
+            <div class="contact-preview-row">
+              <div class="contact-preview">${contactPreviewHtml(c)}</div>
+              ${unreadBadge}
+            </div>
+          </div>
+        </div>
+      `;
+    });
+    container.innerHTML = html;
+    container.querySelectorAll('.contact-item').forEach(el => {
+      el.addEventListener('click', () => {
+        openConversation(el.dataset.phone, el.dataset.name);
+      });
+    });
+  }
+
+  document.getElementById('chatFilters').addEventListener('click', (e) => {
+    const btn = e.target.closest('.chat-filter-tab');
+    if (!btn) return;
+    contactFilter = btn.dataset.filter;
+    document.querySelectorAll('.chat-filter-tab').forEach(t => t.classList.toggle('is-active', t === btn));
+    renderContactList();
+  });
+
+  document.getElementById('chatBackBtn').addEventListener('click', () => {
+    document.getElementById('chatContainer').classList.remove('conv-open');
+    if (chatPollTimer) { clearInterval(chatPollTimer); chatPollTimer = null; }
+    currentContact = null;
+    document.querySelectorAll('.contact-item').forEach(el => el.classList.remove('selected'));
+    loadContacts();
+  });
+
   async function openConversation(phone, name) {
     currentContact = phone;
+    document.getElementById('chatContainer').classList.add('conv-open');
     document.querySelectorAll('.contact-item').forEach(el => el.classList.remove('selected'));
     const selectedEl = document.querySelector(`.contact-item[data-phone="${phone}"]`);
     if (selectedEl) selectedEl.classList.add('selected');
@@ -652,6 +741,7 @@
     if (chatPollTimer) clearInterval(chatPollTimer);
     await refreshMessages(phone);
     await loadTemplatesForReply();
+    await loadContacts(); // refresh so the unread badge clears for this contact
     chatPollTimer = setInterval(() => refreshMessages(phone), 1500);
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission();
@@ -697,6 +787,15 @@
 
     if (newMessages.length > 0) {
       newMessages.forEach(msg => {
+        const day = new Date(msg.timestamp).toDateString();
+        const lastMsgEl = [...container.children].reverse().find(el => el.classList.contains('message'));
+        const lastDay = lastMsgEl ? new Date(newMsgs.find(m => String(m.id) === lastMsgEl.dataset.msgId)?.timestamp || 0).toDateString() : null;
+        if (day !== lastDay) {
+          const divider = document.createElement('div');
+          divider.className = 'day-divider';
+          divider.textContent = formatDayDivider(msg.timestamp);
+          container.appendChild(divider);
+        }
         const el = createMessageElement(msg);
         container.appendChild(el);
         displayedMessageIds.add(msg.id);
@@ -722,7 +821,16 @@
       container.innerHTML = '<div class="hint">No messages yet.</div>';
       return;
     }
+    let lastDay = null;
     msgs.forEach(msg => {
+      const day = new Date(msg.timestamp).toDateString();
+      if (day !== lastDay) {
+        const divider = document.createElement('div');
+        divider.className = 'day-divider';
+        divider.textContent = formatDayDivider(msg.timestamp);
+        container.appendChild(divider);
+        lastDay = day;
+      }
       const el = createMessageElement(msg);
       container.appendChild(el);
       displayedMessageIds.add(msg.id);

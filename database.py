@@ -195,7 +195,11 @@ def get_all_contacts():
     c = conn.cursor()
     c.execute('''
         SELECT phone, name, last_message_at,
-               (SELECT COUNT(*) FROM messages WHERE phone = contacts.phone AND direction = 'incoming' AND status != 'read') as unread
+               (SELECT COUNT(*) FROM messages WHERE phone = contacts.phone AND direction = 'incoming' AND status != 'read' AND deleted = FALSE) as unread,
+               (SELECT content FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_content,
+               (SELECT direction FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_direction,
+               (SELECT status FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_status,
+               (SELECT media_type FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_media_type
         FROM contacts
         ORDER BY last_message_at DESC
     ''')

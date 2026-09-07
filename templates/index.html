@@ -216,14 +216,19 @@
 
     <!-- ===== PANEL 5: Chat (WhatsApp-style) ===== -->
     <div class="panel" data-panel="5">
-      <div class="chat-container">
+      <div class="chat-container" id="chatContainer">
         <!-- Contact Sidebar -->
         <div class="contact-list-sidebar">
           <div class="sidebar-header-chat">
-            <div class="avatar" style="background: #25D366; color: white;">💬</div>
+            <div class="sidebar-title">Chats</div>
             <div class="search-box-chat">
-              <input type="text" id="searchInput" placeholder="Search contacts…">
+              <span class="search-icon">🔍</span>
+              <input type="text" id="searchInput" placeholder="Search or start a new chat">
               <div class="search-results" id="searchResults" style="display:none;"></div>
+            </div>
+            <div class="chat-filters" id="chatFilters">
+              <button class="chat-filter-tab is-active" data-filter="all">All</button>
+              <button class="chat-filter-tab" data-filter="unread">Unread<span class="filter-count" id="unreadFilterCount" hidden>0</span></button>
             </div>
           </div>
           <div class="contact-list" id="contactList">
@@ -234,8 +239,9 @@
         <!-- Chat Pane -->
         <div class="chat-pane">
           <div class="chat-header" id="chatHeader">
+            <button class="chat-back-btn" id="chatBackBtn" aria-label="Back to chats">←</button>
             <div class="avatar" id="chatAvatar" style="background: #25D366; color: white;">?</div>
-            <div>
+            <div class="chat-header-info">
               <div class="chat-name" id="chatName">Select a contact</div>
               <div class="chat-status" id="chatStatus">Click a conversation</div>
             </div>
