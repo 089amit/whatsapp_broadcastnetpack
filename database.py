@@ -1,11 +1,23 @@
 import os
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 import psycopg
 from psycopg.rows import dict_row
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+
+def utc_now_iso():
+    """Timezone-aware UTC timestamp (includes an explicit +00:00 offset).
+
+    Storing a bare `datetime.now().isoformat()` (no offset) is what caused
+    the date/time mismatch in the UI: the server runs in UTC, but the
+    browser's `new Date(...)` treats an offset-less string as already being
+    in the *viewer's* local time, silently double-shifting it. Including the
+    offset lets the frontend convert to the correct local time everywhere.
+    """
+    return datetime.now(timezone.utc).isoformat()
 
 
 def get_db():
@@ -115,7 +127,7 @@ def get_or_create_contact(phone):
     c.execute('SELECT * FROM contacts WHERE phone = %s', (phone,))
     row = c.fetchone()
     if not row:
-        now = datetime.now().isoformat()
+        now = utc_now_iso()
         c.execute('INSERT INTO contacts (phone, last_message_at) VALUES (%s, %s)', (phone, now))
         conn.commit()
         conn.close()
@@ -127,7 +139,7 @@ def get_or_create_contact(phone):
 def save_message(phone, direction, content, template_name=None, status='sent', wamid=None):
     conn = get_db()
     c = conn.cursor()
-    timestamp = datetime.now().isoformat()
+    timestamp = utc_now_iso()
     c.execute('''
         INSERT INTO messages (phone, direction, content, timestamp, status, template_name, wamid)
         VALUES (%s, %s, %s, %s, %s, %s, %s)
@@ -203,7 +215,7 @@ def save_upload(cache_id, columns, records, phone_col_guess):
         INSERT INTO uploads (cache_id, columns_json, rows_json, phone_col_guess, row_count, created_at)
         VALUES (%s, %s, %s, %s, %s, %s)
     ''', (cache_id, json.dumps(columns), json.dumps(records), phone_col_guess,
-          len(records), datetime.now().isoformat()))
+          len(records), utc_now_iso()))
     conn.commit()
     conn.close()
 
@@ -232,7 +244,7 @@ def create_campaign(job_id, template_name, language, phone_col, var_columns, cac
                                 cache_id, total, created_at, status)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'queued')
     ''', (job_id, template_name, language, phone_col, json.dumps(var_columns),
-          cache_id, total, datetime.now().isoformat()))
+          cache_id, total, utc_now_iso()))
     conn.commit()
     conn.close()
 
@@ -283,7 +295,7 @@ def finish_campaign(job_id):
     conn = get_db()
     c = conn.cursor()
     c.execute('UPDATE campaigns SET status = %s, finished_at = %s WHERE job_id = %s',
-              ('done', datetime.now().isoformat(), job_id))
+              ('done', utc_now_iso(), job_id))
     conn.commit()
     conn.close()
 
