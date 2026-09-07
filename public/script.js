@@ -596,6 +596,7 @@
   let chatMessages = [];
   let chatPollTimer = null;
   let replyTemplates = []; // [{name, language, bodyText, varCount}]
+  let displayedMessageIds = new Set();  // cache for incremental rendering
 
   async function loadContacts() {
     const container = document.getElementById('contactList');
@@ -609,11 +610,12 @@
       }
       let html = '';
       contacts.forEach(c => {
+        const displayName = c.name || c.phone;
         const unreadBadge = c.unread > 0 ? `<span class="unread-badge">${c.unread}</span>` : '';
         html += `
-          <div class="contact-item" data-phone="${escapeHtml(c.phone)}">
+          <div class="contact-item" data-phone="${escapeHtml(c.phone)}" data-name="${escapeHtml(displayName)}">
             <div class="contact-info">
-              <div class="contact-phone">${escapeHtml(c.phone)}</div>
+              <div class="contact-phone">${escapeHtml(displayName)}</div>
               <div class="contact-last">${c.last_message_at ? new Date(c.last_message_at).toLocaleString() : ''}</div>
             </div>
             ${unreadBadge}
@@ -622,20 +624,23 @@
       });
       container.innerHTML = html;
       container.querySelectorAll('.contact-item').forEach(el => {
-        el.addEventListener('click', () => openConversation(el.dataset.phone));
+        el.addEventListener('click', () => {
+          openConversation(el.dataset.phone, el.dataset.name);
+        });
       });
     } catch (e) {
       container.innerHTML = `<div class="hint is-error">${escapeHtml(e.message)}</div>`;
     }
   }
 
-  async function openConversation(phone) {
+  async function openConversation(phone, name) {
     currentContact = phone;
     document.querySelectorAll('.contact-item').forEach(el => el.classList.remove('selected'));
     const selectedEl = document.querySelector(`.contact-item[data-phone="${phone}"]`);
     if (selectedEl) selectedEl.classList.add('selected');
 
-    document.getElementById('chatHeader').innerHTML = `<strong>${escapeHtml(phone)}</strong>`;
+    const displayName = name || phone;
+    document.getElementById('chatHeader').innerHTML = `<strong>${escapeHtml(displayName)}</strong>`;
     document.getElementById('replyArea').hidden = false;
 
     if (chatPollTimer) clearInterval(chatPollTimer);
@@ -650,36 +655,101 @@
       const msgs = await res.json();
       if (!res.ok) throw new Error(msgs.error || 'Failed to fetch messages');
       chatMessages = msgs;
-      renderMessages();
+      updateMessagesIncremental(msgs);
     } catch (e) {
       document.getElementById('messagesContainer').innerHTML = `<div class="hint is-error">${escapeHtml(e.message)}</div>`;
     }
   }
 
-  function renderMessages() {
+  function updateMessagesIncremental(newMsgs) {
     const container = document.getElementById('messagesContainer');
-    if (chatMessages.length === 0) {
+    // If container is empty or we have no messages, render all
+    if (!container.children.length || newMsgs.length === 0) {
+      renderMessagesFull(newMsgs);
+      return;
+    }
+
+    // Get current message IDs from cache
+    const currentIds = new Set(displayedMessageIds);
+    const newIds = new Set(newMsgs.map(m => m.id));
+
+    // Find new messages (those not in currentIds)
+    const newMessages = newMsgs.filter(m => !currentIds.has(m.id));
+
+    // Find messages that exist but might have status changed (update them)
+    const existingMessages = newMsgs.filter(m => currentIds.has(m.id));
+
+    // Update statuses for existing messages
+    existingMessages.forEach(msg => {
+      const msgEl = container.querySelector(`[data-msg-id="${msg.id}"]`);
+      if (msgEl) {
+        const statusEl = msgEl.querySelector('.msg-status');
+        if (statusEl && msg.status) {
+          statusEl.textContent = msg.status;
+          statusEl.className = `msg-status msg-status-${escapeHtml(msg.status)}`;
+        }
+      }
+    });
+
+    // Append new messages
+    if (newMessages.length > 0) {
+      // Sort new messages by timestamp (they should already be sorted)
+      newMessages.forEach(msg => {
+        const el = createMessageElement(msg);
+        container.appendChild(el);
+        displayedMessageIds.add(msg.id);
+      });
+      // Scroll to bottom only if new messages arrived
+      container.scrollTop = container.scrollHeight;
+    }
+  }
+
+  function renderMessagesFull(msgs) {
+    const container = document.getElementById('messagesContainer');
+    container.innerHTML = '';
+    displayedMessageIds.clear();
+    if (msgs.length === 0) {
       container.innerHTML = '<div class="hint">No messages yet.</div>';
       return;
     }
-    let html = '';
-    chatMessages.forEach(msg => {
-      const isIncoming = msg.direction === 'incoming';
-      const cls = isIncoming ? 'msg-incoming' : 'msg-outgoing';
-      const time = new Date(msg.timestamp).toLocaleString();
-      const statusLabel = !isIncoming && msg.status
-        ? `<div class="msg-status msg-status-${escapeHtml(msg.status)}">${escapeHtml(msg.status)}</div>` : '';
-      html += `
-        <div class="message ${cls}">
-          <div class="msg-content">${escapeHtml(msg.content)}</div>
-          <div class="msg-time">${time}</div>
-          ${msg.template_name ? `<div class="msg-meta">template: ${escapeHtml(msg.template_name)}</div>` : ''}
-          ${statusLabel}
-        </div>
-      `;
+    msgs.forEach(msg => {
+      const el = createMessageElement(msg);
+      container.appendChild(el);
+      displayedMessageIds.add(msg.id);
     });
-    container.innerHTML = html;
     container.scrollTop = container.scrollHeight;
+  }
+
+  function createMessageElement(msg) {
+    const div = document.createElement('div');
+    div.className = `message ${msg.direction === 'incoming' ? 'msg-incoming' : 'msg-outgoing'}`;
+    div.dataset.msgId = msg.id;
+
+    const content = document.createElement('div');
+    content.className = 'msg-content';
+    content.textContent = msg.content;
+    div.appendChild(content);
+
+    const time = document.createElement('div');
+    time.className = 'msg-time';
+    time.textContent = new Date(msg.timestamp).toLocaleString();
+    div.appendChild(time);
+
+    if (msg.template_name) {
+      const meta = document.createElement('div');
+      meta.className = 'msg-meta';
+      meta.textContent = `template: ${msg.template_name}`;
+      div.appendChild(meta);
+    }
+
+    if (msg.direction === 'outgoing' && msg.status) {
+      const status = document.createElement('div');
+      status.className = `msg-status msg-status-${escapeHtml(msg.status)}`;
+      status.textContent = msg.status;
+      div.appendChild(status);
+    }
+
+    return div;
   }
 
   async function loadTemplatesForReply() {

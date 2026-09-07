@@ -614,8 +614,9 @@ def webhook():
             for msg in value["messages"]:
                 sender = msg.get("from")
                 text = msg.get("text", {}).get("body")
+                profile_name = msg.get("profile", {}).get("name")  # <-- capture name
                 if sender and text is not None:
-                    get_or_create_contact(sender)
+                    get_or_create_contact(sender, name=profile_name)  # <-- pass name
                     save_message(phone=sender, direction='incoming', content=text,
                                  status='sent', template_name=None)
 

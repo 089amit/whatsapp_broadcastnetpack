@@ -9,30 +9,17 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 
 def utc_now_iso():
-    """Timezone-aware UTC timestamp (includes an explicit +00:00 offset).
-
-    Storing a bare `datetime.now().isoformat()` (no offset) is what caused
-    the date/time mismatch in the UI: the server runs in UTC, but the
-    browser's `new Date(...)` treats an offset-less string as already being
-    in the *viewer's* local time, silently double-shifting it. Including the
-    offset lets the frontend convert to the correct local time everywhere.
-    """
+    """Timezone-aware UTC timestamp (includes an explicit +00:00 offset)."""
     return datetime.now(timezone.utc).isoformat()
 
 
 def get_db():
-    """Return a Postgres connection. Rows come back as plain dicts."""
     if not DATABASE_URL:
-        raise RuntimeError(
-            "DATABASE_URL is not set. This app now stores its data in Postgres "
-            "(SQLite files don't persist on serverless hosts like Vercel). "
-            "Set DATABASE_URL to a Postgres connection string — see the README."
-        )
+        raise RuntimeError("DATABASE_URL is not set.")
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 
 def init_db():
-    """Create tables if they don't exist. Safe to call on every cold start."""
     conn = get_db()
     c = conn.cursor()
 
@@ -47,12 +34,12 @@ def init_db():
         CREATE TABLE IF NOT EXISTS messages (
             id SERIAL PRIMARY KEY,
             phone TEXT,
-            direction TEXT,        -- 'incoming' or 'outgoing'
+            direction TEXT,
             content TEXT,
             timestamp TEXT,
-            status TEXT,           -- 'sent', 'delivered', 'read', 'failed'
-            template_name TEXT,    -- if sent via template
-            wamid TEXT             -- WhatsApp message id, for delivery/read receipts
+            status TEXT,
+            template_name TEXT,
+            wamid TEXT
         )
     ''')
     c.execute('ALTER TABLE messages ADD COLUMN IF NOT EXISTS wamid TEXT')
@@ -66,16 +53,14 @@ def init_db():
             template_name TEXT,
             language TEXT,
             phone_col TEXT,
-            var_columns TEXT,      -- JSON list, e.g. ["name","order_id"]
-            button_param TEXT,     -- JSON, e.g. {"mode":"fixed","value":"UK15DIS"}
-                                    --      or  {"mode":"column","column":"coupon_code"}
-                                    -- null when the template has no button that needs one
+            var_columns TEXT,
+            button_param TEXT,
             cache_id TEXT,
             total INTEGER,
             processed INTEGER DEFAULT 0,
             sent INTEGER DEFAULT 0,
             failed INTEGER DEFAULT 0,
-            status TEXT DEFAULT 'queued',   -- queued / running / done
+            status TEXT DEFAULT 'queued',
             created_at TEXT,
             finished_at TEXT
         )
@@ -86,18 +71,14 @@ def init_db():
             id SERIAL PRIMARY KEY,
             job_id TEXT,
             phone TEXT,
-            status TEXT,           -- 'sent' or 'failed'
+            status TEXT,
             detail TEXT,
             time TEXT,
-            row_json TEXT          -- original spreadsheet row, so failed rows can be retried
+            row_json TEXT
         )
     ''')
     c.execute('CREATE INDEX IF NOT EXISTS idx_campaign_log_job ON campaign_log(job_id)')
 
-    # Pending/queued recipients for a campaign. Populated up front when a send
-    # starts (or a retry is created); a "step" call reads the next batch
-    # starting at campaigns.processed, so progress survives across separate
-    # serverless invocations and across the user closing/reopening the tab.
     c.execute('''
         CREATE TABLE IF NOT EXISTS campaign_records (
             job_id TEXT,
@@ -106,10 +87,6 @@ def init_db():
             PRIMARY KEY (job_id, position)
         )
     ''')
-
-    # Parsed contact-list uploads. Replaces the old in-memory CONTACT_CACHE —
-    # upload and send are separate requests that may land on different
-    # serverless instances, so the parsed rows have to live somewhere shared.
     c.execute('''
         CREATE TABLE IF NOT EXISTS uploads (
             cache_id TEXT PRIMARY KEY,
@@ -125,19 +102,26 @@ def init_db():
     conn.close()
 
 
-def get_or_create_contact(phone):
+def get_or_create_contact(phone, name=None):
+    """Retrieve or create a contact, optionally updating the name."""
     conn = get_db()
     c = conn.cursor()
     c.execute('SELECT * FROM contacts WHERE phone = %s', (phone,))
     row = c.fetchone()
     if not row:
         now = utc_now_iso()
-        c.execute('INSERT INTO contacts (phone, last_message_at) VALUES (%s, %s)', (phone, now))
+        c.execute('INSERT INTO contacts (phone, name, last_message_at) VALUES (%s, %s, %s)',
+                  (phone, name, now))
         conn.commit()
         conn.close()
-        return {'phone': phone, 'name': None, 'last_message_at': now}
-    conn.close()
-    return row
+        return {'phone': phone, 'name': name, 'last_message_at': now}
+    else:
+        # If a name is provided and differs, update it
+        if name and row['name'] != name:
+            c.execute('UPDATE contacts SET name = %s WHERE phone = %s', (name, phone))
+            conn.commit()
+        conn.close()
+        return row
 
 
 def save_message(phone, direction, content, template_name=None, status='sent', wamid=None):
@@ -154,7 +138,6 @@ def save_message(phone, direction, content, template_name=None, status='sent', w
 
 
 def update_message_status_by_wamid(wamid, status):
-    """Called from the webhook when Meta reports sent/delivered/read/failed."""
     conn = get_db()
     c = conn.cursor()
     c.execute('UPDATE messages SET status = %s WHERE wamid = %s', (status, wamid))
@@ -209,9 +192,6 @@ def get_last_incoming_message(phone):
     return row
 
 
-# ---------------------------------------------------------------------------
-# Uploads — parsed contact-list storage (replaces the old in-memory cache)
-# ---------------------------------------------------------------------------
 def save_upload(cache_id, columns, records, phone_col_guess):
     conn = get_db()
     c = conn.cursor()
@@ -237,15 +217,8 @@ def get_upload(cache_id):
     return row
 
 
-# ---------------------------------------------------------------------------
-# Campaign (broadcast job) persistence — history, export, retry, resume
-# ---------------------------------------------------------------------------
 def create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, total,
                      button_param=None):
-    """button_param, when the template has a Copy Code button, is a dict:
-    {"mode": "fixed", "value": "UK15DIS"} to send the same code to everyone, or
-    {"mode": "column", "column": "coupon_code"} to read it per-row from the sheet.
-    Pass None for templates with no button that needs a send-time value."""
     conn = get_db()
     c = conn.cursor()
     c.execute('''
@@ -260,7 +233,6 @@ def create_campaign(job_id, template_name, language, phone_col, var_columns, cac
 
 
 def add_campaign_records(job_id, records):
-    """Bulk-store the recipient rows a campaign will work through, in order."""
     conn = get_db()
     c = conn.cursor()
     c.executemany(
