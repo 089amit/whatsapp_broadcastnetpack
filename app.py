@@ -6,7 +6,7 @@ import json
 import time
 import uuid
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import wraps
 
 import requests
@@ -92,14 +92,23 @@ def login_configured():
 
 
 def normalize_phone(raw):
+    """
+    Convert any phone input to a canonical E.164 string with leading '+'.
+    Returns None if the number is invalid or too short.
+    """
     if raw is None:
         return None
     s = str(raw).strip()
+    # Remove all non-digit characters except '+'
     s = re.sub(r"[^\d+]", "", s)
-    s = s.lstrip("+")
+    # Replace 00 with + (common international prefix)
     if s.startswith("00"):
-        s = s[2:]
-    if not s.isdigit() or len(s) < 8:
+        s = "+" + s[2:]
+    # Ensure a leading '+'
+    if not s.startswith("+"):
+        s = "+" + s.lstrip("+")
+    # Basic length check: at least 8 digits after the '+'
+    if len(s) < 9:  # '+' + at least 8 digits
         return None
     return s
 
@@ -306,11 +315,11 @@ def create_template():
 # 3) Send bulk — one small batch per request, driven by client polling
 # ---------------------------------------------------------------------------
 def _button_component(r, button_param):
-    """Build the 'button' components entry a Copy Code button needs at send
-    time. Meta always requires this parameter for a COPY_CODE button, even
-    when the coupon code is the same for every recipient — the template
-    builder's "example code" only satisfies Meta's approval review, it is
-    never actually sent. Returns None if button_param wasn't configured."""
+    """
+    Build the 'button' component for a COPY_CODE button.
+    Meta requires sub_type = 'copy_code' (lowercase) and the coupon_code parameter.
+    Returns None if the button_param is missing or the code is empty.
+    """
     if not button_param:
         return None
     if button_param.get("mode") == "column":
@@ -321,7 +330,7 @@ def _button_component(r, button_param):
         return None
     return {
         "type": "button",
-        "sub_type": "COPY_CODE",
+        "sub_type": "copy_code",          # ✅ Must be lowercase
         "index": 0,
         "parameters": [{"type": "coupon_code", "coupon_code": code}],
     }
@@ -653,7 +662,8 @@ def reply():
         last_in = get_last_incoming_message(phone)
         if last_in:
             last_time = datetime.fromisoformat(last_in['timestamp'])
-            time_diff = (datetime.now() - last_time).total_seconds()
+            # Compare with current UTC time (timezone-aware)
+            time_diff = (datetime.now(timezone.utc) - last_time).total_seconds()
             if time_diff > 24 * 3600:
                 return jsonify({"error": "Cannot send free-form: 24-hour window expired. Use a template."}), 400
         else:
