@@ -87,9 +87,27 @@
       hint.textContent = `${templates.length} template(s) found — click one to use it.`;
       templates.forEach(t => {
         const bodyComp = (t.components || []).find(c => c.type === 'BODY');
-        const buttonsComp = (t.components || []).find(c => c.type === 'BUTTONS');
-        const copyCodeButton = buttonsComp && (buttonsComp.buttons || []).find(b => b.type === 'COPY_CODE');
-        const copyCodeExample = copyCodeButton && copyCodeButton.example ? copyCodeButton.example[0] : '';
+        // ---- IMPROVED BUTTON DETECTION ----
+        let copyCodeExample = '';
+        // Try to find a BUTTONS component (plural)
+        let buttonsComp = (t.components || []).find(c => c.type === 'BUTTONS');
+        if (buttonsComp && buttonsComp.buttons) {
+          const copyButton = buttonsComp.buttons.find(b => b.type === 'COPY_CODE');
+          if (copyButton && copyButton.example) {
+            copyCodeExample = copyButton.example[0] || '';
+          }
+        }
+        // If not found, try a BUTTON component (singular) – some templates use this.
+        if (!copyCodeExample) {
+          const buttonComp = (t.components || []).find(c => c.type === 'BUTTON');
+          if (buttonComp && buttonComp.button) {
+            const copyButton = buttonComp.button.type === 'COPY_CODE' ? buttonComp.button : null;
+            if (copyButton && copyButton.example) {
+              copyCodeExample = copyButton.example[0] || '';
+            }
+          }
+        }
+        // ---- END IMPROVED DETECTION ----
         const item = document.createElement('div');
         item.className = 'template-item';
         item.dataset.name = t.name;
@@ -97,7 +115,7 @@
         item.innerHTML = `
           <div>
             <div class="template-item-name">${t.name}</div>
-            <div class="hint">${t.language || ''}${bodyComp ? ' · ' + escapeHtml(bodyComp.text).slice(0, 60) : ''}${copyCodeButton ? ' · has Copy Code button' : ''}</div>
+            <div class="hint">${t.language || ''}${bodyComp ? ' · ' + escapeHtml(bodyComp.text).slice(0, 60) : ''}${copyCodeExample ? ' · has Copy Code button' : ''}</div>
           </div>
           <span class="template-item-status ${statusClass}">${(t.status || 'unknown').toLowerCase()}</span>
         `;
@@ -107,6 +125,7 @@
             hint.className = 'hint is-error';
             return;
           }
+          // Pass the detected example code (if any) to selectTemplate
           selectTemplate(t.name, t.language, bodyComp ? bodyComp.text : '', copyCodeExample);
         });
         list.appendChild(item);

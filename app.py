@@ -316,9 +316,9 @@ def create_template():
 # ---------------------------------------------------------------------------
 def _button_component(r, button_param):
     """
-    Build the 'button' component for a COPY_CODE button.
+    Build the button component for a COPY_CODE button.
     Meta requires sub_type = 'copy_code' (lowercase) and the coupon_code parameter.
-    Returns None if the button_param is missing or the code is empty.
+    Returns None if button_param is missing or the code is empty.
     """
     if not button_param:
         return None
@@ -330,7 +330,7 @@ def _button_component(r, button_param):
         return None
     return {
         "type": "button",
-        "sub_type": "copy_code",          # ✅ Must be lowercase
+        "sub_type": "copy_code",
         "index": 0,
         "parameters": [{"type": "coupon_code", "coupon_code": code}],
     }
@@ -368,6 +368,9 @@ def _send_one(r, phone_col, template_name, language, var_columns, button_param=N
     if button_param and not btn_component:
         return {"phone": phone, "status": "failed",
                 "detail": "Coupon code was empty for this row — message not sent", "time": now_str}
+
+    # Debug: log the payload to server logs (Vercel console or local terminal)
+    print(f"🔍 Sending to {phone}: {json.dumps(payload, indent=2)}")
 
     try:
         resp = requests.post(
@@ -459,6 +462,8 @@ def send_bulk():
     language = body.get("language", "en_US")
     var_columns = body.get("var_columns", [])
     button_param = body.get("button_param")  # {"mode":"fixed","value":...} or {"mode":"column","column":...}
+
+    print(f"🔍 Received button_param: {button_param}")
 
     upload = get_upload(cache_id)
     if not upload:
