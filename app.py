@@ -76,15 +76,23 @@ def graph_headers():
 def send_push_to_all(title, body, data=None):
     """Send a Web Push notification to every subscribed device.
     Silently does nothing if VAPID keys aren't configured, and prunes
-    subscriptions the browser/OS has expired (410) or dropped (404)."""
+    subscriptions the browser/OS has expired (410) or dropped (404).
+    Returns a list of per-subscription results so callers (e.g. the
+    /api/push/test diagnostic route) can see exactly what happened instead
+    of it only being visible in server logs."""
     if not VAPID_PUBLIC_KEY or not VAPID_PRIVATE_KEY:
-        return
+        return {"ok": False, "reason": "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY not set", "results": []}
+    subs = get_push_subscriptions()
+    if not subs:
+        return {"ok": False, "reason": "No devices are subscribed yet", "results": []}
     payload = json.dumps({"title": title, "body": body, "data": data or {}})
-    for sub in get_push_subscriptions():
+    results = []
+    for sub in subs:
         subscription_info = {
             "endpoint": sub["endpoint"],
             "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]},
         }
+        short_endpoint = sub["endpoint"][-24:]
         try:
             webpush(
                 subscription_info=subscription_info,
@@ -92,13 +100,27 @@ def send_push_to_all(title, body, data=None):
                 vapid_private_key=VAPID_PRIVATE_KEY,
                 vapid_claims={"sub": VAPID_CLAIM_EMAIL},
             )
+            results.append({"endpoint": short_endpoint, "ok": True})
         except WebPushException as e:
-            if e.status_code in (404, 410):
+            status = e.response.status_code if getattr(e, "response", None) is not None else None
+            if status in (404, 410):
                 delete_push_subscription(sub["endpoint"])
+                results.append({"endpoint": short_endpoint, "ok": False, "status": status, "detail": "expired subscription, removed"})
+            elif status in (401, 403):
+                # Almost always means the subscription was created under a
+                # different VAPID key than the one currently configured
+                # (e.g. keys were regenerated after this device subscribed).
+                # It will never succeed until that device unsubscribes and
+                # resubscribes, so surface it clearly rather than just
+                # printing to a log nobody's watching.
+                results.append({"endpoint": short_endpoint, "ok": False, "status": status, "detail": "VAPID key mismatch — this device needs to resubscribe (reload the app on that device)"})
             else:
-                print("Push send error:", e)
-        except Exception as e:
+                results.append({"endpoint": short_endpoint, "ok": False, "status": status, "detail": str(e)})
             print("Push send error:", e)
+        except Exception as e:
+            results.append({"endpoint": short_endpoint, "ok": False, "status": None, "detail": str(e)})
+            print("Push send error:", e)
+    return {"ok": any(r["ok"] for r in results), "reason": None, "results": results}
 
 def missing_config():
     missing = []
@@ -684,6 +706,19 @@ def push_unsubscribe():
     if endpoint:
         delete_push_subscription(endpoint)
     return jsonify({"ok": True})
+
+@app.route("/api/push/test", methods=["POST"])
+@login_required
+def push_test():
+    """Fires a real push through the same code path as an incoming WhatsApp
+    reply, and reports back exactly what happened per subscribed device —
+    so you can tell in one click whether the problem is missing VAPID keys,
+    no subscribed device, a stale/mismatched subscription, or something
+    else, instead of guessing."""
+    result = send_push_to_all("🔔 Test notification", "If you see this, push is working.", data={})
+    if result is None:
+        return jsonify({"ok": False, "reason": "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY not set"}), 200
+    return jsonify(result), 200
 
 # ---------------------------------------------------------------------------
 # 5) Chat API (including reply, forward, delete, search, media upload)

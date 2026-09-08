@@ -1313,6 +1313,36 @@
     });
   }
 
+  // ===== Push notification self-test =====
+  // Fires a real push through the same server code path as an incoming
+  // WhatsApp reply, and reports back exactly why it did or didn't arrive
+  // (missing VAPID keys, no subscribed device yet, a stale/mismatched
+  // subscription from an old key, etc.) instead of leaving you guessing.
+  const testPushBtn = document.getElementById('testPushBtn');
+  if (testPushBtn) {
+    testPushBtn.addEventListener('click', async () => {
+      const out = document.getElementById('testPushResult');
+      out.textContent = 'Sending…';
+      try {
+        const res = await fetch('/api/push/test', { method: 'POST' });
+        const data = await res.json();
+        if (data.reason) {
+          out.textContent = '✗ ' + data.reason;
+        } else if (!data.results || !data.results.length) {
+          out.textContent = '✗ No devices subscribed';
+        } else {
+          const okCount = data.results.filter(r => r.ok).length;
+          const lines = data.results.map(r => r.ok
+            ? `✓ …${r.endpoint}`
+            : `✗ …${r.endpoint} (${r.status || 'error'}: ${r.detail})`);
+          out.textContent = `${okCount}/${data.results.length} sent — ` + lines.join(' | ');
+        }
+      } catch (e) {
+        out.textContent = '✗ ' + e.message;
+      }
+    });
+  }
+
   // ===== Init =====
   goToStep(1);
 

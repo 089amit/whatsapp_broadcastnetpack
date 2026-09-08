@@ -49,6 +49,10 @@
       <div class="rail-status-warn" id="pushConfigWarning" style="display:none;">
         ⚠️ Push notifications aren't set up – see README (VAPID keys)
       </div>
+      <button type="button" class="rail-logout" id="testPushBtn" style="text-align:left; background:none; border:none; cursor:pointer; margin-top:6px; padding:0; font:inherit;">🔔 Send test notification</button>
+      <div class="rail-status-mono" id="testPushResult" style="margin-top:4px;"></div>
+      <button type="button" class="rail-logout" id="resubscribeBtn" style="text-align:left; background:none; border:none; cursor:pointer; margin-top:6px; padding:0; font:inherit;">🔄 Fix notifications on this device</button>
+      <div class="rail-status-mono" id="resubscribeResult" style="margin-top:4px;"></div>
       <div class="rail-account">
         <span class="rail-account-name" id="usernameDisplay">{{ username }}</span>
         <a href="/logout" class="rail-logout">Sign out</a>
