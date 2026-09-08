@@ -143,19 +143,20 @@ def save_message(phone, direction, content, template_name=None, status='sent', w
     conn = get_db()
     c = conn.cursor()
     timestamp = utc_now_iso()
+    # Use RETURNING to get the inserted row back directly, in the same
+    # query. psycopg cursors have no .lastrowid (that's a sqlite-only
+    # attribute), and reopening a cursor after conn.close() raises
+    # "the connection is closed" — both bugs are avoided by doing it this way.
     c.execute('''
         INSERT INTO messages (phone, direction, content, timestamp, status, template_name, wamid,
                               reply_to_id, media_type, media_id, media_url)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING *
     ''', (phone, direction, content, timestamp, status, template_name, wamid,
           reply_to_id, media_type, media_id, media_url))
+    row = c.fetchone()
     c.execute('UPDATE contacts SET last_message_at = %s WHERE phone = %s', (timestamp, phone))
     conn.commit()
-    conn.close()
-    # Return the inserted message
-    c2 = conn.cursor()
-    c2.execute('SELECT * FROM messages WHERE id = %s', (c.lastrowid,))
-    row = c2.fetchone()
     conn.close()
     return row
 
