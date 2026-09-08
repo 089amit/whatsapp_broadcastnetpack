@@ -667,7 +667,7 @@ def webhook():
                         notify_body[:120],
                         data={"phone": sender},
                     )
-                    print("Push result for incoming message:", push_result)
+                    print("Push result for incoming message:", push_result, flush=True)
 
         if "statuses" in value:
             for st in value["statuses"]:
@@ -676,7 +676,7 @@ def webhook():
                 if wamid and status:
                     update_message_status_by_wamid(wamid, status)
     except Exception as e:
-        print("Webhook error:", e)
+        print("Webhook error:", e, flush=True)
 
     return "OK", 200
 
