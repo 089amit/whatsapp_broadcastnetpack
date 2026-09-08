@@ -1292,6 +1292,33 @@
     history.pushState({ app: true }, '', location.href);
   });
 
+  // ===== Push notification deep-linking =====
+  // When a push notification is tapped, the service worker either
+  // postMessages an already-open tab, or opens a new one with ?openChat=.
+  // Either way, land straight in that conversation instead of the template step.
+  function openConversationDeepLink(phone) {
+    if (!phone) return;
+    goToStep(5);
+    setTimeout(() => {
+      const match = allContacts.find(c => c.phone === phone);
+      openConversation(phone, match ? (match.name || phone) : phone);
+    }, 300);
+  }
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'open-conversation') {
+        openConversationDeepLink(event.data.phone);
+      }
+    });
+  }
+
   // ===== Init =====
   goToStep(1);
+
+  const openChatPhone = new URLSearchParams(location.search).get('openChat');
+  if (openChatPhone) {
+    openConversationDeepLink(openChatPhone);
+    history.replaceState({}, '', location.pathname); // don't reopen on refresh
+  }
 })();

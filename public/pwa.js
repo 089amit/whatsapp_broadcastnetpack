@@ -1,10 +1,57 @@
 (function () {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/service-worker.js').catch((err) => {
+      navigator.serviceWorker.register('/service-worker.js').then((reg) => {
+        // Only try to subscribe on the logged-in app shell, not the login
+        // screen — /api/push/subscribe requires a session anyway.
+        if (!document.body.classList.contains('login-body')) {
+          subscribeToPush(reg);
+        }
+      }).catch((err) => {
         console.warn('Service worker registration failed:', err);
       });
     });
+  }
+
+  async function subscribeToPush(registration) {
+    try {
+      if (!('PushManager' in window)) return;
+
+      if (Notification.permission === 'default') {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') return;
+      }
+      if (Notification.permission !== 'granted') return;
+
+      const keyRes = await fetch('/api/push/vapid-public-key');
+      if (!keyRes.ok) return; // not logged in yet, or not configured
+      const { public_key } = await keyRes.json();
+      if (!public_key) return; // server has no VAPID keys set up
+
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(public_key),
+        });
+      }
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(subscription),
+      });
+    } catch (err) {
+      console.warn('Push subscription failed (non-fatal):', err);
+    }
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i++) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
   }
 
   let deferredPrompt = null;

@@ -108,6 +108,14 @@ def init_db():
             created_at TEXT
         )
     ''')
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+            endpoint TEXT PRIMARY KEY,
+            p256dh TEXT,
+            auth TEXT,
+            created_at TEXT
+        )
+    ''')
     conn.commit()
     conn.close()
 
@@ -269,6 +277,33 @@ def get_upload(cache_id):
     row['columns'] = json.loads(row['columns_json'])
     row['records'] = json.loads(row['rows_json'])
     return row
+
+# Push subscriptions
+def save_push_subscription(endpoint, p256dh, auth):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('''
+        INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (endpoint) DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth
+    ''', (endpoint, p256dh, auth, utc_now_iso()))
+    conn.commit()
+    conn.close()
+
+def get_push_subscriptions():
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('SELECT * FROM push_subscriptions')
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def delete_push_subscription(endpoint):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('DELETE FROM push_subscriptions WHERE endpoint = %s', (endpoint,))
+    conn.commit()
+    conn.close()
 
 # Campaigns
 def create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, total,

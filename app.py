@@ -18,6 +18,7 @@ from flask import (
 )
 from werkzeug.security import check_password_hash
 from dotenv import load_dotenv
+from pywebpush import webpush, WebPushException
 
 from database import (
     init_db, get_or_create_contact, save_message, get_messages_for_contact,
@@ -26,7 +27,8 @@ from database import (
     update_campaign_progress, finish_campaign, add_campaign_log,
     get_campaigns, get_campaign, get_campaign_log, update_message_status_by_wamid,
     save_upload, get_upload, delete_message, get_message_by_id,
-    search_messages
+    search_messages, save_push_subscription, get_push_subscriptions,
+    delete_push_subscription
 )
 
 load_dotenv()
@@ -56,6 +58,10 @@ app.secret_key = _secret_key_env or secrets.token_hex(32)
 SAMPLES_DIR = os.path.join(os.path.dirname(__file__), "samples")
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "")
 
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
+VAPID_CLAIM_EMAIL = os.getenv("VAPID_CLAIM_EMAIL", "mailto:admin@example.com")
+
 init_db()
 
 # ---------------------------------------------------------------------------
@@ -66,6 +72,33 @@ def graph_headers():
         "Authorization": f"Bearer {ACCESS_TOKEN}",
         "Content-Type": "application/json",
     }
+
+def send_push_to_all(title, body, data=None):
+    """Send a Web Push notification to every subscribed device.
+    Silently does nothing if VAPID keys aren't configured, and prunes
+    subscriptions the browser/OS has expired (410) or dropped (404)."""
+    if not VAPID_PUBLIC_KEY or not VAPID_PRIVATE_KEY:
+        return
+    payload = json.dumps({"title": title, "body": body, "data": data or {}})
+    for sub in get_push_subscriptions():
+        subscription_info = {
+            "endpoint": sub["endpoint"],
+            "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]},
+        }
+        try:
+            webpush(
+                subscription_info=subscription_info,
+                data=payload,
+                vapid_private_key=VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": VAPID_CLAIM_EMAIL},
+            )
+        except WebPushException as e:
+            if e.status_code in (404, 410):
+                delete_push_subscription(sub["endpoint"])
+            else:
+                print("Push send error:", e)
+        except Exception as e:
+            print("Push send error:", e)
 
 def missing_config():
     missing = []
@@ -594,7 +627,7 @@ def webhook():
                     media_id = document.get("id")
                     content = f"[Document: {document.get('filename', 'file')}]"
                 if sender:
-                    get_or_create_contact(sender, name=profile_name)
+                    contact = get_or_create_contact(sender, name=profile_name)
                     save_message(
                         phone=sender,
                         direction='incoming',
@@ -604,6 +637,13 @@ def webhook():
                         wamid=msg.get("id"),
                         media_type=media_type,
                         media_id=media_id,
+                    )
+                    display_name = (contact.get("name") if contact else None) or profile_name or sender
+                    notify_body = content if content else "New message"
+                    send_push_to_all(
+                        f"💬 {display_name}",
+                        notify_body[:120],
+                        data={"phone": sender},
                     )
 
         if "statuses" in value:
@@ -616,6 +656,34 @@ def webhook():
         print("Webhook error:", e)
 
     return "OK", 200
+
+# ---------------------------------------------------------------------------
+# 4b) Push notifications
+# ---------------------------------------------------------------------------
+@app.route("/api/push/vapid-public-key")
+@login_required
+def push_vapid_public_key():
+    return jsonify({"public_key": VAPID_PUBLIC_KEY})
+
+@app.route("/api/push/subscribe", methods=["POST"])
+@login_required
+def push_subscribe():
+    data = request.get_json(force=True) or {}
+    endpoint = data.get("endpoint")
+    keys = data.get("keys") or {}
+    if not endpoint or not keys.get("p256dh") or not keys.get("auth"):
+        return jsonify({"error": "Invalid subscription"}), 400
+    save_push_subscription(endpoint, keys["p256dh"], keys["auth"])
+    return jsonify({"ok": True})
+
+@app.route("/api/push/unsubscribe", methods=["POST"])
+@login_required
+def push_unsubscribe():
+    data = request.get_json(force=True) or {}
+    endpoint = data.get("endpoint")
+    if endpoint:
+        delete_push_subscription(endpoint)
+    return jsonify({"ok": True})
 
 # ---------------------------------------------------------------------------
 # 5) Chat API (including reply, forward, delete, search, media upload)
