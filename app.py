@@ -662,11 +662,12 @@ def webhook():
                     )
                     display_name = (contact.get("name") if contact else None) or profile_name or sender
                     notify_body = content if content else "New message"
-                    send_push_to_all(
+                    push_result = send_push_to_all(
                         f"💬 {display_name}",
                         notify_body[:120],
                         data={"phone": sender},
                     )
+                    print("Push result for incoming message:", push_result)
 
         if "statuses" in value:
             for st in value["statuses"]:
