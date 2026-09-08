@@ -26,7 +26,15 @@
       const keyRes = await fetch('/api/push/vapid-public-key');
       if (!keyRes.ok) return; // not logged in yet, or not configured
       const { public_key } = await keyRes.json();
-      if (!public_key) return; // server has no VAPID keys set up
+      if (!public_key) {
+        // Server has no VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY set — push can't
+        // work until those are added as env vars and the app is redeployed.
+        // See README "Push notifications aren't working?" for the fix.
+        console.warn('Push notifications disabled: VAPID keys are not configured on the server.');
+        const warn = document.getElementById('pushConfigWarning');
+        if (warn) warn.style.display = 'block';
+        return;
+      }
 
       let subscription = await registration.pushManager.getSubscription();
       if (!subscription) {

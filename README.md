@@ -105,8 +105,27 @@ You said you already have Cloud API access — you'll need three things from
    Vercel project settings (Production, and Preview if you use it):
    `DATABASE_URL`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`,
    `WHATSAPP_BUSINESS_ACCOUNT_ID`, `GRAPH_API_VERSION`, `APP_USERNAME`,
-   `APP_PASSWORD_HASH`, `SECRET_KEY`, `VERIFY_TOKEN`. Don't upload `.env`
+   `APP_PASSWORD_HASH`, `SECRET_KEY`, `VERIFY_TOKEN`, `VAPID_PUBLIC_KEY`,
+   `VAPID_PRIVATE_KEY`, `VAPID_CLAIM_EMAIL`. Don't upload `.env`
    itself — set these directly in the dashboard.
+
+   **The three `VAPID_*` variables are what make push notifications work.**
+   Without them, `send_push_to_all()` in `app.py` silently does nothing —
+   no error, the app just never sends a notification. Generate a keypair
+   with:
+
+   ```bash
+   python3 gen_vapid.py
+   ```
+
+   and copy its two printed lines into `VAPID_PUBLIC_KEY` and
+   `VAPID_PRIVATE_KEY` in Vercel; set `VAPID_CLAIM_EMAIL` to
+   `mailto:you@yourdomain.com`. Redeploy after adding them — if they were
+   added after your first deploy, a plain redeploy (no code changes needed)
+   is enough to pick them up. After that, open the app on your phone once
+   (to accept the notification permission prompt and register a push
+   subscription), and new replies will notify you even with the app fully
+   closed.
 5. Deploy. Vercel gives you an `https://your-project.vercel.app` URL —
    HTTPS is automatic, so there's nothing extra to do there.
 

@@ -41,8 +41,13 @@
         <span class="dot dot-on"></span> API connected
       </div>
       <div class="rail-status-mono" id="wabaDisplay">from {{ waba_id }}</div>
-      <div class="rail-status-warn" id="configWarning" style="display:none;">
-        ⚠️ Missing WhatsApp config – check .env
+      {% if config_missing %}
+      <div class="rail-status-warn" id="configWarning">
+        ⚠️ Missing: {{ config_missing | join(', ') }} – check your environment variables
+      </div>
+      {% endif %}
+      <div class="rail-status-warn" id="pushConfigWarning" style="display:none;">
+        ⚠️ Push notifications aren't set up – see README (VAPID keys)
       </div>
       <div class="rail-account">
         <span class="rail-account-name" id="usernameDisplay">{{ username }}</span>

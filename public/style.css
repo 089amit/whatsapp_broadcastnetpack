@@ -906,8 +906,19 @@ body {
   .stage { padding: 20px 16px 32px; height: auto; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
 
   /* ---- Chat: full-screen takeover (layout itself is now global; this just
-     drops the padding/border so it uses the whole screen on a phone) ---- */
-  .stage.chat-stage { padding: 0; flex: 1; min-height: 0; overflow: hidden; }
+     drops the padding/border so it uses the whole screen on a phone) ----
+     height:auto here is required: the desktop rule above sets .stage.chat-stage
+     to height:100vh, and since the selector specificity is identical this
+     mobile block does not automatically cancel it — without overriding it
+     explicitly, on a phone .stage.chat-stage ends up 100vh tall *underneath*
+     the top nav row (.rail), which is taller than the visible screen. That
+     pushed the reply/input bar off the bottom of the screen and broke the
+     contact list's own scroll container (the browser scrolled the whole
+     page instead), which is why the message box appeared far below the
+     chat list and the contact list wouldn't scroll on its own. flex:1 +
+     min-height:0 already correctly size this element within the column
+     layout, so height just needs to get out of the way. */
+  .stage.chat-stage { padding: 0; height: auto; flex: 1; min-height: 0; overflow: hidden; }
   .chat-container { border: none; border-radius: 0; }
   .reply-area { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   .messages-container { padding-left: 4%; padding-right: 4%; }
