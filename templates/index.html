@@ -271,13 +271,18 @@
               </div>
               <button class="btn-send" id="sendReplyBtn">➤</button>
             </div>
-            <div class="reply-type-toggle" style="display:flex; gap:4px; margin-top:4px;">
-              <button class="btn btn-small is-active" data-type="freeform">Freeform</button>
-              <button class="btn btn-small" data-type="template">Template</button>
+            <div class="reply-mode-switch">
+              <button type="button" class="reply-mode-btn is-active" data-type="freeform">Message</button>
+              <button type="button" class="reply-mode-btn" data-type="template">Template</button>
             </div>
-            <div id="templateSelect" hidden style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">
-              <select id="templateNameSelect" style="flex:1; min-width:120px;"></select>
-              <div id="templateVarsContainer" style="display:flex; gap:4px; flex-wrap:wrap;"></div>
+            <div class="template-picker" id="templateSelect" hidden>
+              <div class="template-combo">
+                <span class="template-combo-icon">🔍</span>
+                <input type="text" id="templateSearchInput" class="template-search-input" placeholder="Search templates…" autocomplete="off">
+                <button type="button" class="template-combo-clear" id="templateClearBtn" hidden aria-label="Clear selected template">✕</button>
+                <div class="template-dropdown" id="templateDropdown" hidden></div>
+              </div>
+              <div id="templateVarsContainer" class="template-vars"></div>
             </div>
             <div class="hint" id="replyHint"></div>
           </div>

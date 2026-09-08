@@ -48,15 +48,19 @@ body {
   color: var(--ink);
   background: var(--paper);
   -webkit-font-smoothing: antialiased;
-  height: 100vh;
+  /* --app-height is set by script.js from window.visualViewport.height,
+     which (unlike 100vh/100dvh in a standalone PWA on Android) actually
+     shrinks when the on-screen keyboard opens, so the layout resizes
+     instead of the keyboard just covering whatever was at the bottom. */
+  height: var(--app-height, 100vh);
   overflow: hidden;
 }
 
 /* ========== FRAME & RAIL ========== */
 .frame {
   display: flex;
-  min-height: 100vh;
-  height: 100vh;
+  min-height: var(--app-height, 100vh);
+  height: var(--app-height, 100vh);
   overflow: hidden;
 }
 
@@ -763,6 +767,136 @@ body {
 .btn-send:hover { background: var(--whatsapp-green-dark); }
 .btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* ----- Reply mode switch (Message / Template) ----- */
+.reply-mode-switch {
+  display: inline-flex;
+  background: rgba(0,0,0,0.06);
+  border-radius: 18px;
+  padding: 3px;
+  gap: 2px;
+  align-self: flex-start;
+}
+.reply-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #667781);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 14px;
+  border-radius: 15px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.reply-mode-btn:hover { color: var(--ink); }
+.reply-mode-btn.is-active {
+  background: var(--surface);
+  color: var(--whatsapp-green-dark);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+}
+
+/* ----- Searchable template picker ----- */
+.template-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.template-combo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-light, #D1D7DB);
+  border-radius: 20px;
+  padding: 0 12px;
+}
+.template-combo-icon { font-size: 12px; opacity: 0.55; flex-shrink: 0; }
+.template-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  padding: 9px 0;
+}
+.template-combo-clear {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-secondary, #667781);
+  font-size: 13px;
+  flex-shrink: 0;
+  padding: 4px;
+  line-height: 1;
+}
+.template-combo-clear:hover { color: var(--ink); }
+.template-dropdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  background: var(--surface);
+  border: 1px solid var(--border-light, #D1D7DB);
+  border-radius: 12px;
+  max-height: 220px;
+  overflow-y: auto;
+  box-shadow: 0 -4px 16px rgba(0,0,0,0.14);
+  z-index: 20;
+}
+.template-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.template-dropdown-item:last-child { border-bottom: none; }
+.template-dropdown-item:hover { background: var(--accent-wash); }
+.template-dropdown-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.template-dropdown-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary, #667781);
+  flex-shrink: 0;
+}
+.template-dropdown-empty {
+  padding: 14px;
+  font-size: 13px;
+  color: var(--text-secondary, #667781);
+  text-align: center;
+}
+.template-vars {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.template-vars .reply-var-input {
+  border: 1px solid var(--border-light, #D1D7DB);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 14px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-family: var(--sans);
+  outline: none;
+  min-width: 90px;
+  flex: 1;
+}
+.template-vars .reply-var-input:focus { border-color: var(--whatsapp-green); }
+.template-vars .hint { font-size: 12.5px; color: var(--text-secondary, #667781); padding: 4px 2px; }
+
 /* Search results overlay */
 .search-results {
   position: absolute;
@@ -884,8 +1018,8 @@ body {
 /* ========== RESPONSIVE ========== */
 @media (max-width: 800px) {
   html, body { height: 100%; }
-  body { height: 100dvh; overflow: hidden; }
-  .frame { flex-direction: column; height: 100dvh; }
+  body { height: var(--app-height, 100dvh); overflow: hidden; }
+  .frame { flex-direction: column; height: var(--app-height, 100dvh); }
   .rail {
     width: 100%;
     height: auto;
@@ -977,6 +1111,21 @@ body {
   .campaign-table td { border-color: #2A3942; }
   .btn-line { border-color: #2A3942; color: #E9EDEF; }
   .field input, .field select, .field textarea { background: #1F2C33; color: #E9EDEF; border-color: #2A3942; }
+  .reply-mode-switch { background: rgba(255,255,255,0.06); }
+  .reply-mode-btn { color: #AEBAC1; }
+  .reply-mode-btn:hover { color: #E9EDEF; }
+  .reply-mode-btn.is-active { background: #2A3942; color: #25D366; }
+  .template-combo { background: #1F2C33; border-color: #2A3942; }
+  .template-search-input { color: #E9EDEF; }
+  .template-combo-clear { color: #AEBAC1; }
+  .template-combo-clear:hover { color: #E9EDEF; }
+  .template-dropdown { background: #1F2C33; border-color: #2A3942; }
+  .template-dropdown-item { border-bottom-color: #2A3942; }
+  .template-dropdown-item:hover { background: #2A3942; }
+  .template-dropdown-name { color: #E9EDEF; }
+  .template-dropdown-meta, .template-dropdown-empty { color: #AEBAC1; }
+  .template-vars .reply-var-input { background: #1F2C33; color: #E9EDEF; border-color: #2A3942; }
+  .template-vars .hint { color: #AEBAC1; }
 }
 /* DEPLOY-CHECK-MARKER-V2: if you can see this comment in the live
    Network tab response for style.css, the file deployed correctly. */

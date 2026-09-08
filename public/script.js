@@ -20,8 +20,34 @@
   let displayedMessageIds = new Set();
   let replyTemplates = [];
   let replyingTo = null;
+  let currentReplyMode = 'freeform';
+  let selectedReplyTemplate = null;
   let allContacts = [];
   let contactFilter = 'all';
+
+  // ===== Keyboard-aware viewport height =====
+  // On Android, an installed/standalone PWA's layout viewport (100vh/100dvh)
+  // does NOT shrink when the on-screen keyboard opens — only
+  // window.visualViewport does. Since .frame is sized with 100vh/100dvh,
+  // opening the keyboard while the reply/template area is focused pushed
+  // that area down behind the keyboard instead of resizing above it. This
+  // tracks the real visible height in a CSS variable that .frame uses
+  // instead, so the reply bar always stays pinned just above the keyboard.
+  function setupKeyboardAwareViewport() {
+    const root = document.documentElement;
+    function update() {
+      const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      root.style.setProperty('--app-height', `${h}px`);
+    }
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', update);
+      window.visualViewport.addEventListener('scroll', update);
+    } else {
+      window.addEventListener('resize', update);
+    }
+    update();
+  }
+  setupKeyboardAwareViewport();
 
   // ===== Utility: time / date formatting for chat list =====
   function formatContactTime(iso) {
@@ -1028,6 +1054,11 @@
       return;
     }
 
+    if (currentReplyMode === 'template') {
+      await sendTemplateReply(phone);
+      return;
+    }
+
     const input = document.getElementById('replyInput');
     const content = input.value.trim();
     const fileInput = document.getElementById('fileInputChat');
@@ -1115,6 +1146,83 @@
     document.getElementById('fileInputChat').click();
   });
 
+  // Sending a template reply was previously broken: this branch never
+  // existed, so clicking Send while "Template" mode was active silently
+  // fell through to the freeform path above and tried to send whatever
+  // (usually nothing) was typed in the plain text box. This builds and
+  // sends the actual template payload the backend already supports.
+  async function sendTemplateReply(phone) {
+    const t = selectedReplyTemplate;
+    if (!t) {
+      alert('Select a template first.');
+      return;
+    }
+    const varInputs = Array.from(document.querySelectorAll('#templateVarsContainer .reply-var-input'));
+    const variables = varInputs.map(i => i.value.trim());
+    if (variables.some(v => !v)) {
+      alert('Fill in all template variables.');
+      return;
+    }
+
+    const rendered = variables.length
+      ? t.bodyText.replace(/\{\{(\d+)\}\}/g, (m, n) => variables[parseInt(n, 10) - 1] ?? m)
+      : t.bodyText;
+
+    const tempId = Date.now();
+    const optimisticMsg = {
+      id: tempId,
+      phone: phone,
+      direction: 'outgoing',
+      content: rendered,
+      timestamp: new Date().toISOString(),
+      status: 'sent',
+    };
+    const container = document.getElementById('messagesContainer');
+    const el = createMessageElement(optimisticMsg);
+    container.appendChild(el);
+    displayedMessageIds.add(tempId);
+    container.scrollTop = container.scrollHeight;
+
+    try {
+      const payload = {
+        phone: phone,
+        type: 'template',
+        template_name: t.name,
+        language: t.language,
+        variables: variables,
+      };
+      const res = await fetch('/api/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Send failed');
+
+      if (data.message) {
+        const realMsg = data.message;
+        const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
+        if (el2) {
+          el2.dataset.msgId = realMsg.id;
+          displayedMessageIds.delete(tempId);
+          displayedMessageIds.add(realMsg.id);
+          const statusEl = el2.querySelector('.msg-status');
+          if (statusEl) {
+            statusEl.className = 'msg-status msg-status-sent';
+            statusEl.textContent = '✓';
+          }
+        }
+      }
+      clearReplyTemplate();
+      document.querySelector('.reply-mode-switch .reply-mode-btn[data-type="freeform"]').click();
+    } catch (e) {
+      alert(e.message);
+      const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
+      if (el2) el2.remove();
+      displayedMessageIds.delete(tempId);
+    }
+  }
+
   // ===== Templates for reply =====
   async function loadTemplatesForReply() {
     try {
@@ -1128,27 +1236,61 @@
           const bodyText = bodyComp ? bodyComp.text : '';
           return { name: t.name, language: t.language, bodyText, varCount: countVars(bodyText) };
         });
-      const select = document.getElementById('templateNameSelect');
-      select.innerHTML = '<option value="">Select template</option>';
-      replyTemplates.forEach(t => {
-        const opt = document.createElement('option');
-        opt.value = t.name;
-        opt.textContent = t.name;
-        select.appendChild(opt);
-      });
-      renderReplyVarInputs();
+      renderTemplateDropdown(replyTemplates);
     } catch (e) {
       console.error(e);
     }
   }
 
+  // Searchable template picker — a plain <select> doesn't scale once there
+  // are more than a handful of templates, so this renders a filterable
+  // dropdown list instead, matching the app's search UI elsewhere.
+  function renderTemplateDropdown(list) {
+    const dropdown = document.getElementById('templateDropdown');
+    if (!list.length) {
+      dropdown.innerHTML = '<div class="template-dropdown-empty">No templates found</div>';
+      return;
+    }
+    dropdown.innerHTML = list.map(t => `
+      <div class="template-dropdown-item" data-name="${escapeHtml(t.name)}">
+        <span class="template-dropdown-name">${escapeHtml(t.name)}</span>
+        <span class="template-dropdown-meta">${t.varCount} var${t.varCount === 1 ? '' : 's'}</span>
+      </div>
+    `).join('');
+    dropdown.querySelectorAll('.template-dropdown-item').forEach(item => {
+      // mousedown (not click) fires before the search input's blur handler,
+      // so the selection registers before the dropdown gets hidden by blur.
+      item.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        selectReplyTemplate(item.dataset.name);
+      });
+    });
+  }
+
+  function selectReplyTemplate(name) {
+    const t = replyTemplates.find(x => x.name === name);
+    if (!t) return;
+    selectedReplyTemplate = t;
+    document.getElementById('templateSearchInput').value = t.name;
+    document.getElementById('templateClearBtn').hidden = false;
+    document.getElementById('templateDropdown').hidden = true;
+    renderReplyVarInputs();
+  }
+
+  function clearReplyTemplate() {
+    selectedReplyTemplate = null;
+    const searchInput = document.getElementById('templateSearchInput');
+    searchInput.value = '';
+    document.getElementById('templateClearBtn').hidden = true;
+    document.getElementById('templateVarsContainer').innerHTML = '';
+  }
+
   function renderReplyVarInputs() {
     const container = document.getElementById('templateVarsContainer');
-    const name = document.getElementById('templateNameSelect').value;
-    const t = replyTemplates.find(x => x.name === name);
+    const t = selectedReplyTemplate;
     container.innerHTML = '';
     if (!t || t.varCount === 0) {
-      if (t) container.innerHTML = '<div class="hint">No variables.</div>';
+      if (t) container.innerHTML = '<div class="hint">No variables needed.</div>';
       return;
     }
     for (let i = 0; i < t.varCount; i++) {
@@ -1161,14 +1303,49 @@
     }
   }
 
-  document.getElementById('templateNameSelect').addEventListener('change', renderReplyVarInputs);
+  const templateSearchInput = document.getElementById('templateSearchInput');
+  const templateDropdown = document.getElementById('templateDropdown');
 
-  document.querySelectorAll('.reply-type-toggle .btn').forEach(btn => {
+  function filterTemplates(query) {
+    const q = query.trim().toLowerCase();
+    return q ? replyTemplates.filter(t => t.name.toLowerCase().includes(q)) : replyTemplates;
+  }
+
+  templateSearchInput.addEventListener('focus', () => {
+    renderTemplateDropdown(filterTemplates(templateSearchInput.value));
+    templateDropdown.hidden = false;
+  });
+
+  templateSearchInput.addEventListener('input', () => {
+    // Typing after a selection was made clears it until a new pick is made,
+    // same as any searchable combobox (Chat search box above does the same).
+    if (selectedReplyTemplate && templateSearchInput.value !== selectedReplyTemplate.name) {
+      selectedReplyTemplate = null;
+      document.getElementById('templateClearBtn').hidden = true;
+      document.getElementById('templateVarsContainer').innerHTML = '';
+    }
+    renderTemplateDropdown(filterTemplates(templateSearchInput.value));
+    templateDropdown.hidden = false;
+  });
+
+  templateSearchInput.addEventListener('blur', () => {
+    setTimeout(() => { templateDropdown.hidden = true; }, 120);
+  });
+
+  document.getElementById('templateClearBtn').addEventListener('click', () => {
+    clearReplyTemplate();
+    templateSearchInput.focus();
+  });
+
+  document.querySelectorAll('.reply-mode-switch .reply-mode-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.reply-type-toggle .btn').forEach(b => b.classList.remove('is-active'));
+      document.querySelectorAll('.reply-mode-switch .reply-mode-btn').forEach(b => b.classList.remove('is-active'));
       btn.classList.add('is-active');
-      const type = btn.dataset.type;
-      document.getElementById('templateSelect').hidden = type !== 'template';
+      currentReplyMode = btn.dataset.type;
+      document.getElementById('templateSelect').hidden = currentReplyMode !== 'template';
+      if (currentReplyMode !== 'template') {
+        templateDropdown.hidden = true;
+      }
     });
   });
 
