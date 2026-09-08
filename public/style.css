@@ -967,3 +967,6 @@ body {
   .btn-line { border-color: #2A3942; color: #E9EDEF; }
   .field input, .field select, .field textarea { background: #1F2C33; color: #E9EDEF; border-color: #2A3942; }
 }
+/* DEPLOY-CHECK-MARKER-V2: if you can see this comment in the live
+   Network tab response for style.css, the file deployed correctly. */
+.rail-brand::after { content: " (v2)"; opacity: 0.5; font-size: 11px; }
