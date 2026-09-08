@@ -148,6 +148,16 @@ body {
 
 .panel { display: none; }
 .panel.is-active { display: block; animation: rise 0.25s ease; }
+/* The chat panel's whole layout (chat-container → chat-pane, position:
+   absolute + inset:0) depends on having a real, definite height to measure
+   against. Without this, the percentage-height chain has nothing solid at
+   its root, and .chat-pane silently falls back to sizing itself by its
+   own content — which is how it ended up computing to ~9700px tall
+   instead of the actual screen height. */
+.stage.chat-stage .panel.is-active {
+  height: 100%;
+  overflow: hidden;
+}
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 .panel-head h1 {
