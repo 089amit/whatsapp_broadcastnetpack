@@ -192,6 +192,21 @@ def mark_contact_handled(phone, agent_name, app_type='WhatsApp Business'):
     conn.close()
     return True
 
+def unmark_contact_handled(phone):
+    """Reopens a contact conversation by clearing the handled status."""
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('''
+        UPDATE contacts
+        SET handled_at = NULL,
+            last_agent_name = NULL,
+            handled_app = NULL
+        WHERE phone = %s
+    ''', (phone,))
+    conn.commit()
+    conn.close()
+    return True
+
 def save_message(phone, direction, content, template_name=None, status='sent', wamid=None,
                  reply_to_id=None, media_type=None, media_id=None, media_url=None, agent_name=None):
     conn = get_db()

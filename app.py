@@ -29,7 +29,7 @@ from database import (
     save_upload, get_upload, delete_message, get_message_by_id,
     search_messages, save_push_subscription, get_push_subscriptions,
     delete_push_subscription, get_team_members, add_team_member, delete_team_member,
-    update_contacts_names, mark_contact_handled
+    update_contacts_names, mark_contact_handled, unmark_contact_handled
 )
 
 load_dotenv()
@@ -1120,6 +1120,16 @@ def log_personal_reply():
         "agent_name": agent_name,
         "app_type": app_type
     })
+
+@app.route("/api/messages/unmark-handled", methods=["POST"])
+@login_required
+def unmark_handled():
+    data = request.get_json(force=True) or {}
+    phone = data.get("phone")
+    if not phone:
+        return jsonify({"error": "Phone is required"}), 400
+    unmark_contact_handled(phone)
+    return jsonify({"success": True, "phone": phone})
 
 # ---------------------------------------------------------------------------
 # Run

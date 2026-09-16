@@ -1,8 +1,8 @@
-const CACHE_NAME = 'netpack-broadcast-v5.1';
+const CACHE_NAME = 'netpack-broadcast-v5.2';
 const PRECACHE_URLS = [
-  '/style.css?v=5.1',
-  '/script.js?v=5.1',
-  '/pwa.js?v=5.1',
+  '/style.css?v=5.2',
+  '/script.js?v=5.2',
+  '/pwa.js?v=5.2',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',

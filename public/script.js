@@ -25,7 +25,7 @@
   let currentReplyMode = 'freeform';
   let selectedReplyTemplate = null;
   let allContacts = [];
-  let contactFilter = 'replied';
+  let contactFilter = 'needs_reply';
   let teamMembers = [];
   let activeAgent = localStorage.getItem('netpack_active_agent') || '';
 
@@ -718,24 +718,26 @@
   }
 
   function isContactNeedsReply(c) {
-    if (!isContactReplied(c)) return false;
-    if (c.last_direction === 'incoming') return true;
+    if (Number(c.incoming_count || 0) === 0) return false;
+    // If client sent an incoming message after the last handled time, it needs reply
     if (c.last_incoming_at && c.handled_at) {
       return new Date(c.last_incoming_at) > new Date(c.handled_at);
     }
-    if (!c.last_agent_name) return true;
+    // If never handled by an agent
+    if (!c.handled_at && !c.last_agent_name) return true;
+    // If last message in the thread is incoming
+    if (c.last_direction === 'incoming') return true;
     return false;
   }
 
   function isContactHandled(c) {
-    return !!c.last_agent_name && !isContactNeedsReply(c);
+    return Number(c.incoming_count || 0) > 0 && !isContactNeedsReply(c);
   }
 
   function renderContactList() {
     const container = document.getElementById('contactList');
     allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
 
-    const repliedCount = allContacts.filter(isContactReplied).length;
     const needsReplyCount = allContacts.filter(isContactNeedsReply).length;
     const handledCount = allContacts.filter(isContactHandled).length;
     const allCount = allContacts.length;
@@ -749,23 +751,21 @@
         }
       };
 
-      setBadge('repliedFilterCount', repliedCount);
       setBadge('needsReplyFilterCount', needsReplyCount);
       setBadge('handledFilterCount', handledCount);
       setBadge('allFilterCount', allCount);
 
+      // Hidden fallbacks for any cached scripts
+      const repliedEl = document.getElementById('repliedFilterCount');
+      if (repliedEl) repliedEl.hidden = true;
       const unreadEl = document.getElementById('unreadFilterCount');
-      if (unreadEl) {
-        unreadEl.hidden = true;
-      }
+      if (unreadEl) unreadEl.hidden = true;
     } catch (badgeErr) {
       console.warn('Filter badge update error:', badgeErr);
     }
 
     let list = allContacts;
-    if (contactFilter === 'replied') {
-      list = allContacts.filter(isContactReplied);
-    } else if (contactFilter === 'needs_reply') {
+    if (contactFilter === 'needs_reply') {
       list = allContacts.filter(isContactNeedsReply);
     } else if (contactFilter === 'handled') {
       list = allContacts.filter(isContactHandled);
@@ -774,13 +774,11 @@
     }
 
     if (list.length === 0) {
-      let emptyMsg = 'No conversations yet.';
-      if (contactFilter === 'replied') {
-        emptyMsg = 'No clients have replied yet.<br><span style="font-size:11px;opacity:0.75">When customers reply to broadcasts, they stay here permanently.</span>';
-      } else if (contactFilter === 'needs_reply') {
-        emptyMsg = '🎉 All caught up! No clients waiting for replies.';
+      let emptyMsg = 'No contacts found.';
+      if (contactFilter === 'needs_reply') {
+        emptyMsg = '🎉 All caught up!<br><span style="font-size:12px;opacity:0.75">No clients waiting for a reply right now.</span>';
       } else if (contactFilter === 'handled') {
-        emptyMsg = 'No conversations marked as handled yet.';
+        emptyMsg = 'No handled conversations yet.<br><span style="font-size:12px;opacity:0.75">Click "Open WA" or "Mark Handled" to move a conversation here.</span>';
       }
       container.innerHTML = `<div class="hint" style="padding:28px 16px;text-align:center;">${emptyMsg}</div>`;
       return;
@@ -815,11 +813,10 @@
       let statusBadge = '';
       if (isContactNeedsReply(c)) {
         statusBadge = `<div class="contact-status-tag tag-needs-reply">⚡ Needs Reply</div>`;
-      } else if (c.last_agent_name) {
+      } else if (isContactHandled(c)) {
+        const agent = escapeHtml(c.last_agent_name || 'Team');
         const appIcon = (c.handled_app && c.handled_app.includes('Business')) ? '💼' : '💬';
-        statusBadge = `<div class="contact-status-tag tag-handled">${appIcon} Handled by <strong>${escapeHtml(c.last_agent_name)}</strong></div>`;
-      } else if (isContactReplied(c)) {
-        statusBadge = `<div class="contact-status-tag tag-replied">💬 Client Replied</div>`;
+        statusBadge = `<div class="contact-status-tag tag-handled">${appIcon} Handled by <strong>${agent}</strong></div>`;
       }
 
       html += `
@@ -905,14 +902,27 @@
         badgeEl.style.display = 'inline-block';
       } else if (match && isContactHandled(match)) {
         badgeEl.className = 'chat-lead-badge badge-handled';
-        badgeEl.textContent = `✓ Handled by ${match.last_agent_name}`;
-        badgeEl.style.display = 'inline-block';
-      } else if (match && isContactReplied(match)) {
-        badgeEl.className = 'chat-lead-badge badge-replied';
-        badgeEl.textContent = '💬 Replied';
+        badgeEl.textContent = `✓ Handled by ${escapeHtml(match.last_agent_name || 'Team')}`;
         badgeEl.style.display = 'inline-block';
       } else {
         badgeEl.style.display = 'none';
+      }
+    }
+
+    const toggleHandledBtn = document.getElementById('toggleHandledBtn');
+    if (toggleHandledBtn) {
+      if (match && isContactHandled(match)) {
+        toggleHandledBtn.textContent = '↩ Mark Need Reply';
+        toggleHandledBtn.className = 'btn-toggle-handled is-reopen';
+        toggleHandledBtn.title = 'Reopen conversation (move back to Need to Reply)';
+        toggleHandledBtn.style.display = 'inline-flex';
+      } else if (match && isContactNeedsReply(match)) {
+        toggleHandledBtn.textContent = '✓ Mark Handled';
+        toggleHandledBtn.className = 'btn-toggle-handled';
+        toggleHandledBtn.title = 'Mark conversation as handled without opening WhatsApp';
+        toggleHandledBtn.style.display = 'inline-flex';
+      } else {
+        toggleHandledBtn.style.display = 'none';
       }
     }
 
@@ -2001,9 +2011,88 @@
             } else {
               document.getElementById('chatStatus').textContent = `${appIcon} Handled by ${activeAgent}`;
             }
+            const toggleHandledBtn = document.getElementById('toggleHandledBtn');
+            if (toggleHandledBtn) {
+              toggleHandledBtn.textContent = '↩ Mark Need Reply';
+              toggleHandledBtn.className = 'btn-toggle-handled is-reopen';
+              toggleHandledBtn.title = 'Reopen conversation (move back to Need to Reply)';
+              toggleHandledBtn.style.display = 'inline-flex';
+            }
           }
         } catch (err) {
           console.error('Failed to log personal WhatsApp reply', err);
+        }
+      });
+    }
+
+    const toggleHandledBtn = document.getElementById('toggleHandledBtn');
+    if (toggleHandledBtn) {
+      toggleHandledBtn.addEventListener('click', async () => {
+        if (!currentContact) {
+          alert('Select a contact first.');
+          return;
+        }
+        const c = allContacts.find(x => x.phone === currentContact);
+        if (!c) return;
+
+        if (isContactHandled(c)) {
+          // Reopen: unmark handled
+          try {
+            const res = await fetch('/api/messages/unmark-handled', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ phone: currentContact }),
+            });
+            if (res.ok) {
+              c.handled_at = null;
+              c.last_agent_name = null;
+              c.handled_app = null;
+              renderContactList();
+              openConversation(currentContact, c.name || currentContact);
+            }
+          } catch (err) {
+            console.error('Failed to unmark handled', err);
+          }
+        } else {
+          // Mark handled manually
+          if (!activeAgent) {
+            const prompted = prompt('Please select or enter your name (e.g. Amit, Kiran) for team tracking:');
+            if (prompted && prompted.trim()) {
+              activeAgent = prompted.trim();
+              localStorage.setItem('netpack_active_agent', activeAgent);
+              await fetch('/api/team', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: activeAgent }),
+              });
+              await loadTeamMembers();
+            } else {
+              return;
+            }
+          }
+
+          try {
+            const res = await fetch('/api/messages/personal-reply', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                phone: currentContact,
+                agent_name: activeAgent,
+                app_type: 'Manual',
+              }),
+            });
+            if (res.ok) {
+              c.last_agent_name = activeAgent;
+              c.handled_app = 'Manual';
+              c.handled_at = new Date().toISOString();
+              c.unread = 0;
+              allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
+              renderContactList();
+              openConversation(currentContact, c.name || currentContact);
+            }
+          } catch (err) {
+            console.error('Failed to mark handled', err);
+          }
         }
       });
     }

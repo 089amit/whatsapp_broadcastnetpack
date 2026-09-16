@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Netpack Broadcast</title>
-  <link rel="stylesheet" href="/style.css?v=5.1">
+  <link rel="stylesheet" href="/style.css?v=5.2">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#1F6F52">
 </head>
@@ -250,19 +250,17 @@
               <div class="search-results" id="searchResults" style="display:none;"></div>
             </div>
             <div class="chat-filters" id="chatFilters">
-              <button class="chat-filter-tab is-active" data-filter="replied" title="Permanent list of all clients who replied">
-                💬 Replied <span class="filter-count" id="repliedFilterCount" hidden>0</span>
+              <button class="chat-filter-tab is-active" data-filter="needs_reply" title="Clients who replied after broadcast, waiting for personal reply">
+                ⚡ Need to Reply <span class="filter-count filter-count-urgent" id="needsReplyFilterCount" hidden>0</span>
               </button>
-              <button class="chat-filter-tab" data-filter="needs_reply" title="Clients waiting for agent reply">
-                ⚡ Needs Reply <span class="filter-count filter-count-urgent" id="needsReplyFilterCount" hidden>0</span>
-              </button>
-              <button class="chat-filter-tab" data-filter="handled" title="Conversations handled by team">
+              <button class="chat-filter-tab" data-filter="handled" title="Conversations handled by team via personal WhatsApp">
                 ✅ Handled <span class="filter-count" id="handledFilterCount" hidden>0</span>
               </button>
               <button class="chat-filter-tab" data-filter="all" title="All broadcast recipients">
                 All <span class="filter-count filter-count-neutral" id="allFilterCount" hidden>0</span>
               </button>
-              <!-- Backward compatibility safeguard for any cached script.js version -->
+              <!-- Backward compatibility safeguards for any cached script.js versions -->
+              <span id="repliedFilterCount" hidden style="display:none;">0</span>
               <span id="unreadFilterCount" hidden style="display:none;">0</span>
             </div>
           </div>
@@ -292,6 +290,9 @@
                 </select>
                 <button type="button" id="openPersonalWaBtn" class="btn-open-wa" title="Open and reply via selected WhatsApp">
                   <span id="personalWaBtnIcon">💼</span> <span id="personalWaBtnText">Open WA</span>
+                </button>
+                <button type="button" id="toggleHandledBtn" class="btn-toggle-handled" style="display:none;" title="Mark handled / reopen">
+                  ✓ Mark Handled
                 </button>
               </div>
             </div>
@@ -346,8 +347,8 @@
 </div>
 
 <!-- ========== SCRIPTS ========== -->
-<script src="/pwa.js?v=5.1" defer></script>
-<script src="/script.js?v=5.1" defer></script>
+<script src="/pwa.js?v=5.2" defer></script>
+<script src="/script.js?v=5.2" defer></script>
 
 <!-- PWA install button (shown if supported) -->
 <button id="installAppBtn" class="install-fab" hidden>📲 Install App</button>
