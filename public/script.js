@@ -80,9 +80,7 @@
   function contactPreviewHtml(c) {
     if (!c.last_content && !c.last_media_type) return '<span style="opacity:.6">No messages yet</span>';
     let text = c.last_content || '';
-    if (c.last_media_type === 'personal_reply') {
-      text = '📱 Handled via Personal WA';
-    } else if (c.last_media_type && c.last_media_type !== 'text') {
+    if (c.last_media_type && c.last_media_type !== 'text' && c.last_media_type !== 'personal_reply') {
       const icons = { image: '📷 Photo', document: '📎 Document', audio: '🎤 Audio', video: '🎥 Video' };
       text = icons[c.last_media_type] || `📎 ${c.last_media_type}`;
     }
@@ -733,21 +731,45 @@
 
     let html = '';
     list.forEach(c => {
-      const displayName = c.name || c.phone;
-      const subPhone = c.name && c.name !== c.phone ? ` <span class="contact-sub-phone">${escapeHtml(c.phone)}</span>` : '';
+      const hasName = c.name && c.name.trim() !== '' && c.name !== c.phone;
+      const displayName = hasName ? c.name : c.phone;
       const color = stringToColor(displayName);
       const initials = getInitials(displayName);
       const isUnread = c.unread > 0;
       const unreadBadge = isUnread ? `<span class="unread-badge">${c.unread > 99 ? '99+' : c.unread}</span>` : '';
       const timeLabel = formatContactTime(c.last_message_at);
+
+      let nameAndPhoneHtml = '';
+      if (hasName) {
+        nameAndPhoneHtml = `
+          <div class="contact-name-stack">
+            <div class="contact-real-name">${escapeHtml(c.name)}</div>
+            <div class="contact-phone-sub">${escapeHtml(c.phone)}</div>
+          </div>
+        `;
+      } else {
+        nameAndPhoneHtml = `
+          <div class="contact-name-stack">
+            <div class="contact-real-name">${escapeHtml(c.phone)}</div>
+          </div>
+        `;
+      }
+
+      let handledTag = '';
+      if (c.last_agent_name) {
+        const appIcon = (c.handled_app && c.handled_app.includes('Business')) ? '💼' : '💬';
+        handledTag = `<div class="contact-handled-badge">${appIcon} Handled by <strong>${escapeHtml(c.last_agent_name)}</strong></div>`;
+      }
+
       html += `
         <div class="contact-item${isUnread ? ' is-unread' : ''}${c.phone === currentContact ? ' selected' : ''}" data-phone="${escapeHtml(c.phone)}" data-name="${escapeHtml(displayName)}">
           <div class="contact-avatar" style="background: ${color};">${initials}</div>
           <div class="contact-info">
             <div class="contact-info-row">
-              <div class="contact-name">${escapeHtml(displayName)}${subPhone}</div>
+              ${nameAndPhoneHtml}
               <div class="contact-time">${timeLabel}</div>
             </div>
+            ${handledTag}
             <div class="contact-preview-row">
               <div class="contact-preview">${contactPreviewHtml(c)}</div>
               ${unreadBadge}
@@ -790,12 +812,29 @@
     const selectedEl = document.querySelector(`.contact-item[data-phone="${phone}"]`);
     if (selectedEl) selectedEl.classList.add('selected');
 
-    const displayName = name || phone;
+    const match = allContacts.find(c => c.phone === phone);
+    const hasName = match && match.name && match.name.trim() !== '' && match.name !== phone;
+    const displayName = hasName ? match.name : (name || phone);
     const color = stringToColor(displayName);
     const initials = getInitials(displayName);
 
     document.getElementById('chatName').textContent = displayName;
-    document.getElementById('chatStatus').textContent = phone;
+    let statusText = '';
+    if (hasName) {
+      statusText = phone;
+      if (match && match.last_agent_name) {
+        const appIcon = (match.handled_app && match.handled_app.includes('Business')) ? '💼' : '💬';
+        statusText += ` • ${appIcon} Handled by ${match.last_agent_name}`;
+      }
+    } else {
+      if (match && match.last_agent_name) {
+        const appIcon = (match.handled_app && match.handled_app.includes('Business')) ? '💼' : '💬';
+        statusText = `${appIcon} Handled by ${match.last_agent_name}`;
+      } else {
+        statusText = 'Customer';
+      }
+    }
+    document.getElementById('chatStatus').textContent = statusText;
     const actionsEl = document.getElementById('chatHeaderActions');
     if (actionsEl) actionsEl.style.display = 'block';
     const avatarEl = document.getElementById('chatAvatar');
@@ -865,6 +904,7 @@
       document.getElementById('messagesContainer').innerHTML = `<div class="hint is-error">${escapeHtml(e.message)}</div>`;
       return;
     }
+    msgs = msgs.filter(m => m.media_type !== 'personal_reply');
     chatMessages = msgs;
     try {
       updateMessagesIncremental(msgs);
@@ -1734,53 +1774,40 @@
       });
     }
 
-    // WhatsApp App Selection & Preferences
+    // WhatsApp App Selection & Action Handler
     let preferredWaApp = localStorage.getItem('netpack_preferred_wa_app') || 'business';
+    const waAppSelect = document.getElementById('waAppSelect');
+    const personalWaBtn = document.getElementById('openPersonalWaBtn');
+    const personalWaBtnIcon = document.getElementById('personalWaBtnIcon');
+    const personalWaBtnText = document.getElementById('personalWaBtnText');
 
     function updateWaAppUI() {
-      const iconEl = document.getElementById('personalWaBtnIcon');
-      const textEl = document.getElementById('personalWaBtnText');
-      if (!iconEl || !textEl) return;
-      if (preferredWaApp === 'business') {
-        iconEl.textContent = '💼';
-        textEl.textContent = 'WhatsApp Business';
-      } else if (preferredWaApp === 'regular') {
-        iconEl.textContent = '💬';
-        textEl.textContent = 'Regular WhatsApp';
-      } else {
-        iconEl.textContent = '💻';
-        textEl.textContent = 'WhatsApp Web';
+      if (waAppSelect) {
+        waAppSelect.value = preferredWaApp;
+      }
+      if (personalWaBtnIcon && personalWaBtnText) {
+        if (preferredWaApp === 'business') {
+          personalWaBtnIcon.textContent = '💼';
+          personalWaBtnText.textContent = 'Open WA Business';
+        } else if (preferredWaApp === 'regular') {
+          personalWaBtnIcon.textContent = '💬';
+          personalWaBtnText.textContent = 'Open Regular WA';
+        } else {
+          personalWaBtnIcon.textContent = '💻';
+          personalWaBtnText.textContent = 'Open WA Web';
+        }
       }
     }
 
-    const waAppMenuBtn = document.getElementById('waAppMenuBtn');
-    const waAppDropdown = document.getElementById('waAppDropdown');
-    if (waAppMenuBtn && waAppDropdown) {
-      waAppMenuBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        waAppDropdown.style.display = waAppDropdown.style.display === 'block' ? 'none' : 'block';
-      });
-
-      waAppDropdown.querySelectorAll('.wa-app-option').forEach(opt => {
-        opt.addEventListener('click', (e) => {
-          e.stopPropagation();
-          preferredWaApp = opt.dataset.app || 'business';
-          localStorage.setItem('netpack_preferred_wa_app', preferredWaApp);
-          updateWaAppUI();
-          waAppDropdown.style.display = 'none';
-        });
-      });
-
-      document.addEventListener('click', () => {
-        if (waAppDropdown.style.display === 'block') {
-          waAppDropdown.style.display = 'none';
-        }
+    if (waAppSelect) {
+      waAppSelect.addEventListener('change', () => {
+        preferredWaApp = waAppSelect.value;
+        localStorage.setItem('netpack_preferred_wa_app', preferredWaApp);
+        updateWaAppUI();
       });
     }
     updateWaAppUI();
 
-    // "Reply via Personal WhatsApp / WhatsApp Business" button handler
-    const personalWaBtn = document.getElementById('openPersonalWaBtn');
     if (personalWaBtn) {
       personalWaBtn.addEventListener('click', async () => {
         if (!currentContact) {
@@ -1838,77 +1865,28 @@
               app_type: appLabel,
             }),
           });
-          const data = await res.json();
-          if (res.ok && data.message) {
-            chatMessages.push(data.message);
-            const container = document.getElementById('messagesContainer');
-            const el = createMessageElement(data.message);
-            container.appendChild(el);
-            displayedMessageIds.add(data.message.id);
-            container.scrollTop = container.scrollHeight;
-
+          if (res.ok) {
             const c = allContacts.find(x => x.phone === currentContact);
             if (c) {
-              c.last_message_at = data.message.timestamp;
-              c.last_content = data.message.content;
-              c.last_direction = 'outgoing';
-              c.last_status = 'sent';
-              c.last_media_type = 'personal_reply';
               c.last_agent_name = activeAgent;
+              c.handled_app = appLabel;
+              c.handled_at = new Date().toISOString();
+              c.last_message_at = new Date().toISOString();
               c.unread = 0;
             }
             allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
             renderContactList();
-          }
-        } catch (err) {
-          console.error('Failed to log personal WhatsApp reply', err);
-        }
-      });
-    }
 
-    // Sync Contact Names from Excel / CSV
-    const syncNamesBtn = document.getElementById('syncNamesBtn');
-    const syncNamesFileInput = document.getElementById('syncNamesFileInput');
-    if (syncNamesBtn && syncNamesFileInput) {
-      syncNamesBtn.addEventListener('click', () => {
-        syncNamesFileInput.click();
-      });
-
-      syncNamesFileInput.addEventListener('change', async () => {
-        const file = syncNamesFileInput.files && syncNamesFileInput.files[0];
-        if (!file) return;
-
-        const originalText = syncNamesBtn.textContent;
-        syncNamesBtn.textContent = '⏳ Syncing...';
-        syncNamesBtn.disabled = true;
-
-        const formData = new FormData();
-        formData.append('file', file);
-
-        try {
-          const res = await fetch('/api/contacts/sync-names', {
-            method: 'POST',
-            body: formData,
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Failed to sync names');
-
-          alert(`🎉 Successfully synced ${data.updated} contact names from column "${data.name_col}"!`);
-          syncNamesFileInput.value = '';
-          await loadContacts();
-
-          if (currentContact) {
-            const updated = allContacts.find(c => c.phone === currentContact);
-            if (updated && updated.name) {
-              const nameEl = document.getElementById('chatContactName');
-              if (nameEl) nameEl.textContent = updated.name;
+            const hasName = c && c.name && c.name.trim() !== '' && c.name !== currentContact;
+            const appIcon = appLabel.includes('Business') ? '💼' : '💬';
+            if (hasName) {
+              document.getElementById('chatStatus').textContent = `${currentContact} • ${appIcon} Handled by ${activeAgent}`;
+            } else {
+              document.getElementById('chatStatus').textContent = `${appIcon} Handled by ${activeAgent}`;
             }
           }
         } catch (err) {
-          alert('Error syncing names: ' + err.message);
-        } finally {
-          syncNamesBtn.textContent = originalText;
-          syncNamesBtn.disabled = false;
+          console.error('Failed to log personal WhatsApp reply', err);
         }
       });
     }

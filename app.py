@@ -29,7 +29,7 @@ from database import (
     save_upload, get_upload, delete_message, get_message_by_id,
     search_messages, save_push_subscription, get_push_subscriptions,
     delete_push_subscription, get_team_members, add_team_member, delete_team_member,
-    update_contacts_names
+    update_contacts_names, mark_contact_handled
 )
 
 load_dotenv()
@@ -1107,31 +1107,19 @@ def log_personal_reply():
     data = request.get_json(force=True) or {}
     phone = data.get("phone")
     agent_name = (data.get("agent_name") or "").strip()
-    app_type = (data.get("app_type") or "Personal WhatsApp").strip()
-    note = (data.get("note") or "").strip()
+    app_type = (data.get("app_type") or "WhatsApp Business").strip()
     if not phone:
         return jsonify({"error": "Phone is required"}), 400
     if not agent_name:
         return jsonify({"error": "Agent name is required"}), 400
 
-    content = f"Handled via {app_type} by {agent_name}"
-    if note:
-        content += f" ({note})"
-
-    saved = save_message(
-        phone=phone,
-        direction="outgoing",
-        content=content,
-        template_name=None,
-        status="sent",
-        wamid=None,
-        reply_to_id=None,
-        media_type="personal_reply",
-        media_id=None,
-        media_url=None,
-        agent_name=agent_name
-    )
-    return jsonify({"success": True, "message": saved})
+    mark_contact_handled(phone, agent_name, app_type)
+    return jsonify({
+        "success": True,
+        "phone": phone,
+        "agent_name": agent_name,
+        "app_type": app_type
+    })
 
 # ---------------------------------------------------------------------------
 # Run

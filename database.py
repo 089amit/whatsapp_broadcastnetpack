@@ -42,6 +42,14 @@ def init_db():
             media_url TEXT
         )
     ''')
+    # Add missing columns to contacts idempotently
+    for col, dtype in [
+        ('last_agent_name', 'TEXT'),
+        ('handled_app', 'TEXT'),
+        ('handled_at', 'TEXT')
+    ]:
+        c.execute(f"ALTER TABLE contacts ADD COLUMN IF NOT EXISTS {col} {dtype}")
+
     # Add missing columns idempotently
     for col, dtype in [
         ('reply_to_id', 'INTEGER'),
@@ -167,6 +175,23 @@ def update_contacts_names(contact_tuples):
     conn.close()
     return len(contact_tuples)
 
+def mark_contact_handled(phone, agent_name, app_type='WhatsApp Business'):
+    """Updates a contact's handling agent and app without creating dummy message bubbles."""
+    conn = get_db()
+    c = conn.cursor()
+    now = utc_now_iso()
+    c.execute('''
+        UPDATE contacts
+        SET last_agent_name = %s,
+            handled_app = %s,
+            handled_at = %s,
+            last_message_at = %s
+        WHERE phone = %s
+    ''', (agent_name, app_type, now, now, phone))
+    conn.commit()
+    conn.close()
+    return True
+
 def save_message(phone, direction, content, template_name=None, status='sent', wamid=None,
                  reply_to_id=None, media_type=None, media_id=None, media_url=None, agent_name=None):
     conn = get_db()
@@ -223,7 +248,7 @@ def get_messages_for_contact(phone, limit=200):
         SELECT m.*, parent.content as reply_content, parent.phone as reply_phone
         FROM messages m
         LEFT JOIN messages parent ON m.reply_to_id = parent.id
-        WHERE m.phone = %s AND m.deleted = FALSE
+        WHERE m.phone = %s AND m.deleted = FALSE AND (m.media_type != 'personal_reply' OR m.media_type IS NULL)
         ORDER BY m.timestamp ASC LIMIT %s
     ''', (phone, limit))
     rows = c.fetchall()
@@ -235,12 +260,13 @@ def get_all_contacts():
     c = conn.cursor()
     c.execute('''
         SELECT phone, name, last_message_at,
+               contacts.last_agent_name, contacts.handled_app, contacts.handled_at,
                (SELECT COUNT(*) FROM messages WHERE phone = contacts.phone AND direction = 'incoming' AND status != 'read' AND deleted = FALSE) as unread,
-               (SELECT content FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_content,
-               (SELECT direction FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_direction,
-               (SELECT status FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_status,
-               (SELECT media_type FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_media_type,
-               (SELECT agent_name FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_agent_name
+               (SELECT content FROM messages WHERE phone = contacts.phone AND deleted = FALSE AND (media_type != 'personal_reply' OR media_type IS NULL) ORDER BY timestamp DESC LIMIT 1) as last_content,
+               (SELECT direction FROM messages WHERE phone = contacts.phone AND deleted = FALSE AND (media_type != 'personal_reply' OR media_type IS NULL) ORDER BY timestamp DESC LIMIT 1) as last_direction,
+               (SELECT status FROM messages WHERE phone = contacts.phone AND deleted = FALSE AND (media_type != 'personal_reply' OR media_type IS NULL) ORDER BY timestamp DESC LIMIT 1) as last_status,
+               (SELECT media_type FROM messages WHERE phone = contacts.phone AND deleted = FALSE AND (media_type != 'personal_reply' OR media_type IS NULL) ORDER BY timestamp DESC LIMIT 1) as last_media_type,
+               COALESCE(contacts.last_agent_name, (SELECT agent_name FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1)) as last_agent_name
         FROM contacts
         ORDER BY last_message_at DESC NULLS LAST
     ''')
