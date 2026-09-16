@@ -718,20 +718,26 @@
   }
 
   function isContactNeedsReply(c) {
-    if (Number(c.incoming_count || 0) === 0) return false;
-    // If client sent an incoming message after the last handled time, it needs reply
+    const hasIncoming = Number(c.incoming_count || 0) > 0 || c.last_direction === 'incoming';
+    if (!hasIncoming) return false;
+
+    // If client sent a new incoming message after the last handled time, it needs reply
     if (c.last_incoming_at && c.handled_at) {
       return new Date(c.last_incoming_at) > new Date(c.handled_at);
     }
-    // If never handled by an agent
-    if (!c.handled_at && !c.last_agent_name) return true;
-    // If last message in the thread is incoming
+    // If handled_at is set, it was handled and no newer message arrived
+    if (c.handled_at) return false;
+    // If never handled and has incoming message, needs reply
+    if (!c.last_agent_name) return true;
     if (c.last_direction === 'incoming') return true;
     return false;
   }
 
   function isContactHandled(c) {
-    return Number(c.incoming_count || 0) > 0 && !isContactNeedsReply(c);
+    if (c.handled_at || c.last_agent_name) {
+      return !isContactNeedsReply(c);
+    }
+    return false;
   }
 
   function renderContactList() {
@@ -912,17 +918,15 @@
     const toggleHandledBtn = document.getElementById('toggleHandledBtn');
     if (toggleHandledBtn) {
       if (match && isContactHandled(match)) {
-        toggleHandledBtn.textContent = '↩ Mark Need Reply';
+        toggleHandledBtn.textContent = '↩ Need Reply';
         toggleHandledBtn.className = 'btn-toggle-handled is-reopen';
         toggleHandledBtn.title = 'Reopen conversation (move back to Need to Reply)';
         toggleHandledBtn.style.display = 'inline-flex';
-      } else if (match && isContactNeedsReply(match)) {
-        toggleHandledBtn.textContent = '✓ Mark Handled';
-        toggleHandledBtn.className = 'btn-toggle-handled';
-        toggleHandledBtn.title = 'Mark conversation as handled without opening WhatsApp';
-        toggleHandledBtn.style.display = 'inline-flex';
       } else {
-        toggleHandledBtn.style.display = 'none';
+        toggleHandledBtn.textContent = '✓ Handled';
+        toggleHandledBtn.className = 'btn-toggle-handled';
+        toggleHandledBtn.title = 'Mark conversation as handled';
+        toggleHandledBtn.style.display = 'inline-flex';
       }
     }
 
@@ -1952,30 +1956,16 @@
         const cleanPhone = currentContact.replace(/[^\d]/g, '');
         const isAndroid = /android/i.test(navigator.userAgent);
         let appLabel = 'WhatsApp Business';
-
         if (preferredWaApp === 'business') {
           appLabel = 'WhatsApp Business';
-          if (isAndroid) {
-            // Android Intent directly targeting WhatsApp Business package
-            window.location.href = `intent://send?phone=${cleanPhone}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end`;
-          } else {
-            window.open(`https://wa.me/${cleanPhone}`, '_blank');
-          }
         } else if (preferredWaApp === 'regular') {
           appLabel = 'Regular WhatsApp';
-          if (isAndroid) {
-            // Android Intent directly targeting standard WhatsApp package
-            window.location.href = `intent://send?phone=${cleanPhone}#Intent;scheme=whatsapp;package=com.whatsapp;end`;
-          } else {
-            window.open(`https://wa.me/${cleanPhone}`, '_blank');
-          }
         } else {
           appLabel = 'WhatsApp Web';
-          window.open(`https://web.whatsapp.com/send?phone=${cleanPhone}`, '_blank');
         }
 
         try {
-          const res = await fetch('/api/messages/personal-reply', {
+          await fetch('/api/messages/personal-reply', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1983,51 +1973,68 @@
               agent_name: activeAgent,
               app_type: appLabel,
             }),
+            keepalive: true,
           });
-          if (res.ok) {
-            const c = allContacts.find(x => x.phone === currentContact);
-            if (c) {
-              c.last_agent_name = activeAgent;
-              c.handled_app = appLabel;
-              c.handled_at = new Date().toISOString();
-              c.last_message_at = new Date().toISOString();
-              c.last_direction = 'outgoing';
-              c.unread = 0;
-            }
-            allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
-            renderContactList();
-
-            const badgeEl = document.getElementById('chatLeadBadge');
-            if (badgeEl) {
-              badgeEl.className = 'chat-lead-badge badge-handled';
-              badgeEl.textContent = `✓ Handled by ${activeAgent}`;
-              badgeEl.style.display = 'inline-block';
-            }
-
-            const hasName = c && c.name && c.name.trim() !== '' && c.name !== currentContact;
-            const appIcon = appLabel.includes('Business') ? '💼' : '💬';
-            if (hasName) {
-              document.getElementById('chatStatus').textContent = `${currentContact} • ${appIcon} Handled by ${activeAgent}`;
-            } else {
-              document.getElementById('chatStatus').textContent = `${appIcon} Handled by ${activeAgent}`;
-            }
-            const toggleHandledBtn = document.getElementById('toggleHandledBtn');
-            if (toggleHandledBtn) {
-              toggleHandledBtn.textContent = '↩ Mark Need Reply';
-              toggleHandledBtn.className = 'btn-toggle-handled is-reopen';
-              toggleHandledBtn.title = 'Reopen conversation (move back to Need to Reply)';
-              toggleHandledBtn.style.display = 'inline-flex';
-            }
-          }
         } catch (err) {
           console.error('Failed to log personal WhatsApp reply', err);
+        }
+
+        const c = allContacts.find(x => x.phone === currentContact);
+        if (c) {
+          c.last_agent_name = activeAgent;
+          c.handled_app = appLabel;
+          c.handled_at = new Date().toISOString();
+          c.last_direction = 'outgoing';
+          c.unread = 0;
+        }
+        allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
+        renderContactList();
+
+        const badgeEl = document.getElementById('chatLeadBadge');
+        if (badgeEl) {
+          badgeEl.className = 'chat-lead-badge badge-handled';
+          badgeEl.textContent = `✓ Handled by ${activeAgent}`;
+          badgeEl.style.display = 'inline-block';
+        }
+
+        const toggleBtn = document.getElementById('toggleHandledBtn');
+        if (toggleBtn) {
+          toggleBtn.textContent = '↩ Need Reply';
+          toggleBtn.className = 'btn-toggle-handled is-reopen';
+          toggleBtn.title = 'Reopen conversation (move back to Need to Reply)';
+          toggleBtn.style.display = 'inline-flex';
+        }
+
+        const hasName = c && c.name && c.name.trim() !== '' && c.name !== currentContact;
+        const appIcon = appLabel.includes('Business') ? '💼' : '💬';
+        const chatStatusEl = document.getElementById('chatStatus');
+        if (chatStatusEl) {
+          chatStatusEl.textContent = hasName ? `${currentContact} • ${appIcon} Handled by ${activeAgent}` : `${appIcon} Handled by ${activeAgent}`;
+        }
+
+        // Launch WhatsApp app after database update
+        if (preferredWaApp === 'business') {
+          if (isAndroid) {
+            window.location.href = `intent://send?phone=${cleanPhone}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end`;
+          } else {
+            window.open(`https://wa.me/${cleanPhone}`, '_blank');
+          }
+        } else if (preferredWaApp === 'regular') {
+          if (isAndroid) {
+            window.location.href = `intent://send?phone=${cleanPhone}#Intent;scheme=whatsapp;package=com.whatsapp;end`;
+          } else {
+            window.open(`https://wa.me/${cleanPhone}`, '_blank');
+          }
+        } else {
+          window.open(`https://web.whatsapp.com/send?phone=${cleanPhone}`, '_blank');
         }
       });
     }
 
     const toggleHandledBtn = document.getElementById('toggleHandledBtn');
     if (toggleHandledBtn) {
-      toggleHandledBtn.addEventListener('click', async () => {
+      toggleHandledBtn.addEventListener('click', async (e) => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
         if (!currentContact) {
           alert('Select a contact first.');
           return;
