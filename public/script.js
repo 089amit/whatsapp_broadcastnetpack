@@ -1734,7 +1734,52 @@
       });
     }
 
-    // "Reply via Personal WhatsApp" button handler
+    // WhatsApp App Selection & Preferences
+    let preferredWaApp = localStorage.getItem('netpack_preferred_wa_app') || 'business';
+
+    function updateWaAppUI() {
+      const iconEl = document.getElementById('personalWaBtnIcon');
+      const textEl = document.getElementById('personalWaBtnText');
+      if (!iconEl || !textEl) return;
+      if (preferredWaApp === 'business') {
+        iconEl.textContent = '💼';
+        textEl.textContent = 'WhatsApp Business';
+      } else if (preferredWaApp === 'regular') {
+        iconEl.textContent = '💬';
+        textEl.textContent = 'Regular WhatsApp';
+      } else {
+        iconEl.textContent = '💻';
+        textEl.textContent = 'WhatsApp Web';
+      }
+    }
+
+    const waAppMenuBtn = document.getElementById('waAppMenuBtn');
+    const waAppDropdown = document.getElementById('waAppDropdown');
+    if (waAppMenuBtn && waAppDropdown) {
+      waAppMenuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        waAppDropdown.style.display = waAppDropdown.style.display === 'block' ? 'none' : 'block';
+      });
+
+      waAppDropdown.querySelectorAll('.wa-app-option').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+          e.stopPropagation();
+          preferredWaApp = opt.dataset.app || 'business';
+          localStorage.setItem('netpack_preferred_wa_app', preferredWaApp);
+          updateWaAppUI();
+          waAppDropdown.style.display = 'none';
+        });
+      });
+
+      document.addEventListener('click', () => {
+        if (waAppDropdown.style.display === 'block') {
+          waAppDropdown.style.display = 'none';
+        }
+      });
+    }
+    updateWaAppUI();
+
+    // "Reply via Personal WhatsApp / WhatsApp Business" button handler
     const personalWaBtn = document.getElementById('openPersonalWaBtn');
     if (personalWaBtn) {
       personalWaBtn.addEventListener('click', async () => {
@@ -1759,8 +1804,29 @@
         }
 
         const cleanPhone = currentContact.replace(/[^\d]/g, '');
-        const waUrl = `https://wa.me/${cleanPhone}`;
-        window.open(waUrl, '_blank');
+        const isAndroid = /android/i.test(navigator.userAgent);
+        let appLabel = 'WhatsApp Business';
+
+        if (preferredWaApp === 'business') {
+          appLabel = 'WhatsApp Business';
+          if (isAndroid) {
+            // Android Intent directly targeting WhatsApp Business package
+            window.location.href = `intent://send?phone=${cleanPhone}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end`;
+          } else {
+            window.open(`https://wa.me/${cleanPhone}`, '_blank');
+          }
+        } else if (preferredWaApp === 'regular') {
+          appLabel = 'Regular WhatsApp';
+          if (isAndroid) {
+            // Android Intent directly targeting standard WhatsApp package
+            window.location.href = `intent://send?phone=${cleanPhone}#Intent;scheme=whatsapp;package=com.whatsapp;end`;
+          } else {
+            window.open(`https://wa.me/${cleanPhone}`, '_blank');
+          }
+        } else {
+          appLabel = 'WhatsApp Web';
+          window.open(`https://web.whatsapp.com/send?phone=${cleanPhone}`, '_blank');
+        }
 
         try {
           const res = await fetch('/api/messages/personal-reply', {
@@ -1769,6 +1835,7 @@
             body: JSON.stringify({
               phone: currentContact,
               agent_name: activeAgent,
+              app_type: appLabel,
             }),
           });
           const data = await res.json();
@@ -1795,6 +1862,53 @@
           }
         } catch (err) {
           console.error('Failed to log personal WhatsApp reply', err);
+        }
+      });
+    }
+
+    // Sync Contact Names from Excel / CSV
+    const syncNamesBtn = document.getElementById('syncNamesBtn');
+    const syncNamesFileInput = document.getElementById('syncNamesFileInput');
+    if (syncNamesBtn && syncNamesFileInput) {
+      syncNamesBtn.addEventListener('click', () => {
+        syncNamesFileInput.click();
+      });
+
+      syncNamesFileInput.addEventListener('change', async () => {
+        const file = syncNamesFileInput.files && syncNamesFileInput.files[0];
+        if (!file) return;
+
+        const originalText = syncNamesBtn.textContent;
+        syncNamesBtn.textContent = '⏳ Syncing...';
+        syncNamesBtn.disabled = true;
+
+        const formData = new FormData();
+        formData.append('file', file);
+
+        try {
+          const res = await fetch('/api/contacts/sync-names', {
+            method: 'POST',
+            body: formData,
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Failed to sync names');
+
+          alert(`🎉 Successfully synced ${data.updated} contact names from column "${data.name_col}"!`);
+          syncNamesFileInput.value = '';
+          await loadContacts();
+
+          if (currentContact) {
+            const updated = allContacts.find(c => c.phone === currentContact);
+            if (updated && updated.name) {
+              const nameEl = document.getElementById('chatContactName');
+              if (nameEl) nameEl.textContent = updated.name;
+            }
+          }
+        } catch (err) {
+          alert('Error syncing names: ' + err.message);
+        } finally {
+          syncNamesBtn.textContent = originalText;
+          syncNamesBtn.disabled = false;
         }
       });
     }

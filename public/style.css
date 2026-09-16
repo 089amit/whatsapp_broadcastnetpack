@@ -1276,24 +1276,90 @@ body {
 .chat-header-actions {
   margin-left: auto;
 }
-.btn-personal-wa {
+.personal-wa-group {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.personal-wa-group .btn-personal-wa {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 20px;
+  border-radius: 20px 0 0 20px;
+  border: 1px solid #25D366;
+  border-right: none;
+  background: #E8F8EE;
+  color: #075E54;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.personal-wa-group .btn-personal-wa:hover {
+  background: #25D366;
+  color: #fff;
+}
+.btn-wa-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 8px;
+  font-size: 10px;
+  border-radius: 0 20px 20px 0;
   border: 1px solid #25D366;
   background: #E8F8EE;
   color: #075E54;
   cursor: pointer;
   transition: all 0.15s ease;
 }
-.btn-personal-wa:hover {
+.btn-wa-menu:hover {
   background: #25D366;
   color: #fff;
-  box-shadow: 0 2px 8px rgba(37, 211, 102, 0.3);
+}
+.wa-app-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  background: #fff;
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  border-radius: 8px;
+  min-width: 170px;
+  overflow: hidden;
+  z-index: 1000;
+}
+.wa-app-option {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.12s ease;
+}
+.wa-app-option:hover {
+  background: #E8F8EE;
+  color: #075E54;
+}
+.btn-sync-names {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.btn-sync-names:hover {
+  background: var(--accent-wash, #e8f8ee);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 /* Message Bubble Badges */

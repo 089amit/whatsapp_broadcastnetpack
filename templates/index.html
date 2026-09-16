@@ -242,7 +242,9 @@
               <select id="teamMemberSelect" class="team-member-select">
                 <option value="">-- Choose Name --</option>
               </select>
-              <button type="button" id="addMemberBtn" class="btn-add-member" title="Add new team member">+ Add Member</button>
+              <button type="button" id="addMemberBtn" class="btn-add-member" title="Add new team member">+ Add</button>
+              <button type="button" id="syncNamesBtn" class="btn-sync-names" title="Upload Excel to assign names to existing chats">📑 Sync Names</button>
+              <input type="file" id="syncNamesFileInput" accept=".csv,.xls,.xlsx" hidden>
             </div>
             <div class="search-box-chat">
               <span class="search-icon">🔍</span>
@@ -269,9 +271,17 @@
               <div class="chat-status" id="chatStatus">Click a conversation</div>
             </div>
             <div class="chat-header-actions" id="chatHeaderActions" style="display:none;">
-              <button type="button" id="openPersonalWaBtn" class="btn-personal-wa" title="Open and reply via your personal WhatsApp">
-                📱 Reply via Personal WhatsApp
-              </button>
+              <div class="personal-wa-group">
+                <button type="button" id="openPersonalWaBtn" class="btn-personal-wa" title="Open and reply via WhatsApp">
+                  <span id="personalWaBtnIcon">💼</span> <span id="personalWaBtnText">WhatsApp Business</span>
+                </button>
+                <button type="button" id="waAppMenuBtn" class="btn-wa-menu" title="Choose WhatsApp App">▼</button>
+                <div id="waAppDropdown" class="wa-app-dropdown" style="display:none;">
+                  <div class="wa-app-option" data-app="business">💼 WhatsApp Business</div>
+                  <div class="wa-app-option" data-app="regular">💬 Regular WhatsApp</div>
+                  <div class="wa-app-option" data-app="web">💻 WhatsApp Web</div>
+                </div>
+              </div>
             </div>
           </div>
           <div class="messages-container" id="messagesContainer">

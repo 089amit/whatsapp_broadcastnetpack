@@ -28,7 +28,8 @@ from database import (
     get_campaigns, get_campaign, get_campaign_log, update_message_status_by_wamid,
     save_upload, get_upload, delete_message, get_message_by_id,
     search_messages, save_push_subscription, get_push_subscriptions,
-    delete_push_subscription, get_team_members, add_team_member, delete_team_member
+    delete_push_subscription, get_team_members, add_team_member, delete_team_member,
+    update_contacts_names
 )
 
 load_dotenv()
@@ -249,6 +250,20 @@ def upload_contacts():
 
     records = df.to_dict(orient="records")
 
+    # Auto-sync contact names if both phone and name columns are detected
+    if phone_col_guess and name_col_guess:
+        sync_tuples = []
+        for r in records:
+            norm = normalize_phone(r.get(phone_col_guess))
+            cname = str(r.get(name_col_guess, "")).strip()
+            if norm and cname:
+                sync_tuples.append((norm, cname))
+        if sync_tuples:
+            try:
+                update_contacts_names(sync_tuples)
+            except Exception as e:
+                print("Auto-sync contact names error:", e)
+
     cache_id = uuid.uuid4().hex
     save_upload(cache_id, columns, records, phone_col_guess)
 
@@ -262,6 +277,64 @@ def upload_contacts():
         "row_count": len(records),
         "valid_phone_count": valid,
         "preview": records[:10],
+    })
+
+@app.route("/api/contacts/sync-names", methods=["POST"])
+@login_required
+def sync_contact_names():
+    if "file" not in request.files:
+        return jsonify({"error": "No file uploaded"}), 400
+    f = request.files["file"]
+    if f.filename == "":
+        return jsonify({"error": "No file selected"}), 400
+
+    ext = f.filename.rsplit(".", 1)[-1].lower()
+    raw = f.read()
+
+    try:
+        if ext == "csv":
+            df = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
+        elif ext in ("xls", "xlsx"):
+            df = pd.read_excel(io.BytesIO(raw), dtype=str).fillna("")
+        else:
+            return jsonify({"error": "Only .csv, .xls or .xlsx files are supported"}), 400
+    except Exception as e:
+        return jsonify({"error": f"Could not read file: {e}"}), 400
+
+    df.columns = [str(c).strip() for c in df.columns]
+    columns = list(df.columns)
+
+    phone_col = None
+    for c in columns:
+        if c.lower() in ("phone", "phone_number", "mobile", "whatsapp", "number", "contact"):
+            phone_col = c
+            break
+    if not phone_col and columns:
+        phone_col = columns[0]
+
+    name_col = None
+    for c in columns:
+        if c.lower() in ("name", "customer_name", "client_name", "full_name", "fullname", "contact_name", "client", "customer"):
+            name_col = c
+            break
+
+    if not name_col:
+        return jsonify({"error": f"No name column found in spreadsheet. Found columns: {', '.join(columns)}"}), 400
+
+    records = df.to_dict(orient="records")
+    sync_tuples = []
+    for r in records:
+        norm = normalize_phone(r.get(phone_col))
+        cname = str(r.get(name_col, "")).strip()
+        if norm and cname:
+            sync_tuples.append((norm, cname))
+
+    updated_count = update_contacts_names(sync_tuples)
+    return jsonify({
+        "success": True,
+        "updated": updated_count,
+        "phone_col": phone_col,
+        "name_col": name_col
     })
 
 # ---------------------------------------------------------------------------
@@ -1034,13 +1107,14 @@ def log_personal_reply():
     data = request.get_json(force=True) or {}
     phone = data.get("phone")
     agent_name = (data.get("agent_name") or "").strip()
+    app_type = (data.get("app_type") or "Personal WhatsApp").strip()
     note = (data.get("note") or "").strip()
     if not phone:
         return jsonify({"error": "Phone is required"}), 400
     if not agent_name:
         return jsonify({"error": "Agent name is required"}), 400
 
-    content = f"Handled via Personal WhatsApp by {agent_name}"
+    content = f"Handled via {app_type} by {agent_name}"
     if note:
         content += f" ({note})"
 

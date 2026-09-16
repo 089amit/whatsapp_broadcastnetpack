@@ -146,8 +146,26 @@ def get_or_create_contact(phone, name=None):
         if name and row['name'] != name:
             c.execute('UPDATE contacts SET name = %s WHERE phone = %s', (name, phone))
             conn.commit()
+            row['name'] = name
         conn.close()
         return row
+
+def update_contacts_names(contact_tuples):
+    """Batch updates or inserts contacts with their names."""
+    if not contact_tuples:
+        return 0
+    conn = get_db()
+    c = conn.cursor()
+    now = utc_now_iso()
+    c.executemany('''
+        INSERT INTO contacts (phone, name, last_message_at)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name
+        WHERE EXCLUDED.name IS NOT NULL AND EXCLUDED.name != ''
+    ''', [(phone, name, now) for phone, name in contact_tuples if phone and name])
+    conn.commit()
+    conn.close()
+    return len(contact_tuples)
 
 def save_message(phone, direction, content, template_name=None, status='sent', wamid=None,
                  reply_to_id=None, media_type=None, media_id=None, media_url=None, agent_name=None):
