@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Netpack Broadcast</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=5.1">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#1F6F52">
 </head>
@@ -262,6 +262,8 @@
               <button class="chat-filter-tab" data-filter="all" title="All broadcast recipients">
                 All <span class="filter-count filter-count-neutral" id="allFilterCount" hidden>0</span>
               </button>
+              <!-- Backward compatibility safeguard for any cached script.js version -->
+              <span id="unreadFilterCount" hidden style="display:none;">0</span>
             </div>
           </div>
           <div class="contact-list" id="contactList">
@@ -344,8 +346,8 @@
 </div>
 
 <!-- ========== SCRIPTS ========== -->
-<script src="/pwa.js" defer></script>
-<script src="/script.js" defer></script>
+<script src="/pwa.js?v=5.1" defer></script>
+<script src="/script.js?v=5.1" defer></script>
 
 <!-- PWA install button (shown if supported) -->
 <button id="installAppBtn" class="install-fab" hidden>📲 Install App</button>

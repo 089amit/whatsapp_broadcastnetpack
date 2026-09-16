@@ -1,7 +1,8 @@
-const CACHE_NAME = 'netpack-broadcast-v5';
+const CACHE_NAME = 'netpack-broadcast-v5.1';
 const PRECACHE_URLS = [
-  '/style.css',
-  '/script.js',
+  '/style.css?v=5.1',
+  '/script.js?v=5.1',
+  '/pwa.js?v=5.1',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -10,7 +11,7 @@ const PRECACHE_URLS = [
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {})
   );
 });
 
@@ -38,14 +39,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for the static shell.
-  if (PRECACHE_URLS.includes(url.pathname) || url.pathname.startsWith('/icons/')) {
+  // Network-first for static shell assets so updates apply immediately, fall back to cache when offline.
+  if (
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.js') ||
+    url.pathname === '/manifest.json' ||
+    url.pathname.startsWith('/icons/')
+  ) {
     event.respondWith(
-      caches.match(request).then((cached) => cached || fetch(request).then((resp) => {
-        const copy = resp.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        return resp;
-      }))
+      fetch(request)
+        .then((resp) => {
+          if (resp && resp.status === 200) {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return resp;
+        })
+        .catch(() => caches.match(request))
     );
     return;
   }

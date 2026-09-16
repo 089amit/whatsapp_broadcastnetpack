@@ -135,11 +135,16 @@
     if (n === 4) renderSendSummary();
     if (n === 5) {
       loadContacts();
-      document.getElementById('chatContainer').classList.remove('conv-open');
-      document.getElementById('messagesContainer').innerHTML = '<div class="hint">Choose a contact</div>';
-      document.getElementById('chatName').textContent = 'Select a contact';
-      document.getElementById('chatStatus').textContent = 'Click a conversation';
-      document.getElementById('replyArea').hidden = true;
+      const chatContainer = document.getElementById('chatContainer');
+      if (chatContainer) chatContainer.classList.remove('conv-open');
+      const messagesContainer = document.getElementById('messagesContainer');
+      if (messagesContainer) messagesContainer.innerHTML = '<div class="hint">Choose a contact</div>';
+      const chatName = document.getElementById('chatName');
+      if (chatName) chatName.textContent = 'Select a contact';
+      const chatStatus = document.getElementById('chatStatus');
+      if (chatStatus) chatStatus.textContent = 'Click a conversation';
+      const replyArea = document.getElementById('replyArea');
+      if (replyArea) replyArea.hidden = true;
       currentContact = null;
       if (contactPollTimer) clearInterval(contactPollTimer);
       contactPollTimer = setInterval(() => { if (!currentContact) loadContacts(); }, 4000);
@@ -735,25 +740,26 @@
     const handledCount = allContacts.filter(isContactHandled).length;
     const allCount = allContacts.length;
 
-    const rBadge = document.getElementById('repliedFilterCount');
-    if (rBadge) {
-      rBadge.textContent = repliedCount;
-      rBadge.hidden = repliedCount === 0;
-    }
-    const nrBadge = document.getElementById('needsReplyFilterCount');
-    if (nrBadge) {
-      nrBadge.textContent = needsReplyCount;
-      nrBadge.hidden = needsReplyCount === 0;
-    }
-    const hBadge = document.getElementById('handledFilterCount');
-    if (hBadge) {
-      hBadge.textContent = handledCount;
-      hBadge.hidden = handledCount === 0;
-    }
-    const aBadge = document.getElementById('allFilterCount');
-    if (aBadge) {
-      aBadge.textContent = allCount;
-      aBadge.hidden = allCount === 0;
+    try {
+      const setBadge = (id, count) => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.textContent = count;
+          el.hidden = count === 0;
+        }
+      };
+
+      setBadge('repliedFilterCount', repliedCount);
+      setBadge('needsReplyFilterCount', needsReplyCount);
+      setBadge('handledFilterCount', handledCount);
+      setBadge('allFilterCount', allCount);
+
+      const unreadEl = document.getElementById('unreadFilterCount');
+      if (unreadEl) {
+        unreadEl.hidden = true;
+      }
+    } catch (badgeErr) {
+      console.warn('Filter badge update error:', badgeErr);
     }
 
     let list = allContacts;
@@ -913,12 +919,16 @@
     const actionsEl = document.getElementById('chatHeaderActions');
     if (actionsEl) actionsEl.style.display = 'block';
     const avatarEl = document.getElementById('chatAvatar');
-    avatarEl.textContent = initials;
-    avatarEl.style.background = color;
+    if (avatarEl) {
+      avatarEl.textContent = initials;
+      avatarEl.style.background = color;
+    }
 
-    document.getElementById('replyArea').hidden = false;
+    const replyArea = document.getElementById('replyArea');
+    if (replyArea) replyArea.hidden = false;
     replyingTo = null;
-    document.getElementById('replyQuote').hidden = true;
+    const replyQuote = document.getElementById('replyQuote');
+    if (replyQuote) replyQuote.hidden = true;
 
     if (chatPollTimer) clearInterval(chatPollTimer);
 
@@ -1167,21 +1177,28 @@
 
   function setReplyTo(msgId, content, mediaType) {
     replyingTo = msgId;
-    document.getElementById('replyQuote').hidden = false;
+    const rq = document.getElementById('replyQuote');
+    if (rq) rq.hidden = false;
     let preview = content || '';
     if (mediaType && mediaType !== 'text') {
       const icons = { image: '📷 Photo', document: '📎 Document', audio: '🎤 Audio', video: '🎥 Video' };
       preview = icons[mediaType] || `📎 ${mediaType}`;
     }
     preview = (preview || '').slice(0, 80);
-    document.getElementById('replyQuoteText').textContent = preview || 'Replying to message';
-    document.getElementById('replyInput').focus();
+    const rqText = document.getElementById('replyQuoteText');
+    if (rqText) rqText.textContent = preview || 'Replying to message';
+    const rInput = document.getElementById('replyInput');
+    if (rInput) rInput.focus();
   }
 
-  document.getElementById('closeReplyQuote').addEventListener('click', () => {
-    replyingTo = null;
-    document.getElementById('replyQuote').hidden = true;
-  });
+  const closeReplyQuoteBtn = document.getElementById('closeReplyQuote');
+  if (closeReplyQuoteBtn) {
+    closeReplyQuoteBtn.addEventListener('click', () => {
+      replyingTo = null;
+      const rq = document.getElementById('replyQuote');
+      if (rq) rq.hidden = true;
+    });
+  }
 
   async function forwardMessage(msgId) {
     const target = prompt('Enter phone number to forward to:');
@@ -1274,7 +1291,8 @@
     fileInput.value = '';
     if (replyingTo) {
       replyingTo = null;
-      document.getElementById('replyQuote').hidden = true;
+      const rq = document.getElementById('replyQuote');
+      if (rq) rq.hidden = true;
     }
 
     try {
@@ -1484,22 +1502,28 @@
     const t = replyTemplates.find(x => x.name === name);
     if (!t) return;
     selectedReplyTemplate = t;
-    document.getElementById('templateSearchInput').value = t.name;
-    document.getElementById('templateClearBtn').hidden = false;
-    document.getElementById('templateDropdown').hidden = true;
+    const sInput = document.getElementById('templateSearchInput');
+    if (sInput) sInput.value = t.name;
+    const clrBtn = document.getElementById('templateClearBtn');
+    if (clrBtn) clrBtn.hidden = false;
+    const drop = document.getElementById('templateDropdown');
+    if (drop) drop.hidden = true;
     renderReplyVarInputs();
   }
 
   function clearReplyTemplate() {
     selectedReplyTemplate = null;
     const searchInput = document.getElementById('templateSearchInput');
-    searchInput.value = '';
-    document.getElementById('templateClearBtn').hidden = true;
-    document.getElementById('templateVarsContainer').innerHTML = '';
+    if (searchInput) searchInput.value = '';
+    const clrBtn = document.getElementById('templateClearBtn');
+    if (clrBtn) clrBtn.hidden = true;
+    const vCont = document.getElementById('templateVarsContainer');
+    if (vCont) vCont.innerHTML = '';
   }
 
   function renderReplyVarInputs() {
     const container = document.getElementById('templateVarsContainer');
+    if (!container) return;
     const t = selectedReplyTemplate;
     container.innerHTML = '';
     if (!t || t.varCount === 0) {
@@ -1524,39 +1548,47 @@
     return q ? replyTemplates.filter(t => t.name.toLowerCase().includes(q)) : replyTemplates;
   }
 
-  templateSearchInput.addEventListener('focus', () => {
-    renderTemplateDropdown(filterTemplates(templateSearchInput.value));
-    templateDropdown.hidden = false;
-  });
+  if (templateSearchInput && templateDropdown) {
+    templateSearchInput.addEventListener('focus', () => {
+      renderTemplateDropdown(filterTemplates(templateSearchInput.value));
+      templateDropdown.hidden = false;
+    });
 
-  templateSearchInput.addEventListener('input', () => {
-    // Typing after a selection was made clears it until a new pick is made,
-    // same as any searchable combobox (Chat search box above does the same).
-    if (selectedReplyTemplate && templateSearchInput.value !== selectedReplyTemplate.name) {
-      selectedReplyTemplate = null;
-      document.getElementById('templateClearBtn').hidden = true;
-      document.getElementById('templateVarsContainer').innerHTML = '';
-    }
-    renderTemplateDropdown(filterTemplates(templateSearchInput.value));
-    templateDropdown.hidden = false;
-  });
+    templateSearchInput.addEventListener('input', () => {
+      // Typing after a selection was made clears it until a new pick is made,
+      // same as any searchable combobox (Chat search box above does the same).
+      if (selectedReplyTemplate && templateSearchInput.value !== selectedReplyTemplate.name) {
+        selectedReplyTemplate = null;
+        const clrBtn = document.getElementById('templateClearBtn');
+        if (clrBtn) clrBtn.hidden = true;
+        const vCont = document.getElementById('templateVarsContainer');
+        if (vCont) vCont.innerHTML = '';
+      }
+      renderTemplateDropdown(filterTemplates(templateSearchInput.value));
+      templateDropdown.hidden = false;
+    });
 
-  templateSearchInput.addEventListener('blur', () => {
-    setTimeout(() => { templateDropdown.hidden = true; }, 120);
-  });
+    templateSearchInput.addEventListener('blur', () => {
+      setTimeout(() => { if (templateDropdown) templateDropdown.hidden = true; }, 120);
+    });
+  }
 
-  document.getElementById('templateClearBtn').addEventListener('click', () => {
-    clearReplyTemplate();
-    templateSearchInput.focus();
-  });
+  const clrBtnEl = document.getElementById('templateClearBtn');
+  if (clrBtnEl) {
+    clrBtnEl.addEventListener('click', () => {
+      clearReplyTemplate();
+      if (templateSearchInput) templateSearchInput.focus();
+    });
+  }
 
   document.querySelectorAll('.reply-mode-switch .reply-mode-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.reply-mode-switch .reply-mode-btn').forEach(b => b.classList.remove('is-active'));
       btn.classList.add('is-active');
       currentReplyMode = btn.dataset.type;
-      document.getElementById('templateSelect').hidden = currentReplyMode !== 'template';
-      if (currentReplyMode !== 'template') {
+      const tSelect = document.getElementById('templateSelect');
+      if (tSelect) tSelect.hidden = currentReplyMode !== 'template';
+      if (currentReplyMode !== 'template' && templateDropdown) {
         templateDropdown.hidden = true;
       }
     });
