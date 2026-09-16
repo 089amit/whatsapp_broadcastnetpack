@@ -1130,3 +1130,207 @@ body {
 /* DEPLOY-CHECK-MARKER-V2: if you can see this comment in the live
    Network tab response for style.css, the file deployed correctly. */
 .rail-brand::after { content: " (v2)"; opacity: 0.5; font-size: 11px; }
+
+/* ===== Team Members Bar & Modal ===== */
+.team-agent-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.team-agent-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.team-member-select {
+  flex: 1;
+  padding: 4px 8px;
+  font-size: 13px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  outline: none;
+}
+.btn-add-member {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-add-member:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Modal styles */
+.modal-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  backdrop-filter: blur(3px);
+}
+.modal-card {
+  background: var(--surface);
+  border-radius: 12px;
+  width: 90%;
+  max-width: 420px;
+  padding: 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--line);
+}
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.modal-head h3 {
+  font-size: 17px;
+  margin: 0;
+  color: var(--ink);
+}
+.modal-close {
+  background: none;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  padding: 4px;
+}
+.modal-desc {
+  font-size: 13px;
+  color: var(--ink-soft);
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+.modal-input {
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 14px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+.team-member-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.team-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.chip-delete-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--warn);
+  font-size: 12px;
+  padding: 0 2px;
+}
+.chip-delete-btn:hover {
+  font-weight: bold;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Chat Header Actions (Personal WhatsApp Button) */
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.chat-header-actions {
+  margin-left: auto;
+}
+.btn-personal-wa {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 20px;
+  border: 1px solid #25D366;
+  background: #E8F8EE;
+  color: #075E54;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.btn-personal-wa:hover {
+  background: #25D366;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(37, 211, 102, 0.3);
+}
+
+/* Message Bubble Badges */
+.msg-agent-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: #075E54;
+  margin-right: 6px;
+  background: rgba(37, 211, 102, 0.15);
+  padding: 1px 5px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.msg-broadcast-pill {
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-wash);
+  border: 1px solid rgba(31, 111, 82, 0.2);
+  padding: 2px 8px;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  display: inline-block;
+}
+.msg-personal-reply {
+  border-left: 3px solid #25D366 !important;
+  background: #F0FFF4 !important;
+}
+.personal-reply-icon {
+  font-size: 14px;
+}
+.contact-sub-phone {
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--ink-soft);
+  margin-left: 4px;
+}
+.agent-tag-preview {
+  font-weight: 600;
+  color: var(--accent);
+}

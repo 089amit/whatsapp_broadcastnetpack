@@ -28,7 +28,7 @@ from database import (
     get_campaigns, get_campaign, get_campaign_log, update_message_status_by_wamid,
     save_upload, get_upload, delete_message, get_message_by_id,
     search_messages, save_push_subscription, get_push_subscriptions,
-    delete_push_subscription
+    delete_push_subscription, get_team_members, add_team_member, delete_team_member
 )
 
 load_dotenv()
@@ -241,6 +241,12 @@ def upload_contacts():
     if not phone_col_guess and columns:
         phone_col_guess = columns[0]
 
+    name_col_guess = None
+    for c in columns:
+        if c.lower() in ("name", "customer_name", "client_name", "full_name", "fullname", "contact_name", "client", "customer"):
+            name_col_guess = c
+            break
+
     records = df.to_dict(orient="records")
 
     cache_id = uuid.uuid4().hex
@@ -252,6 +258,7 @@ def upload_contacts():
         "cache_id": cache_id,
         "columns": columns,
         "phone_col_guess": phone_col_guess,
+        "name_col_guess": name_col_guess,
         "row_count": len(records),
         "valid_phone_count": valid,
         "preview": records[:10],
@@ -363,7 +370,7 @@ def _render_body_text(body_text, r, var_columns):
         text = re.sub(r"\{\{\s*%d\s*\}\}" % (i + 1), lambda m, v=val: v, text)
     return text
 
-def _send_one(r, phone_col, template_name, language, var_columns, button_param=None, body_text=None):
+def _send_one(r, phone_col, template_name, language, var_columns, button_param=None, body_text=None, name_col=None):
     raw_phone = r.get(phone_col, "")
     phone = normalize_phone(raw_phone)
     now_str = datetime.now().strftime("%H:%M:%S")
@@ -417,7 +424,8 @@ def _send_one(r, phone_col, template_name, language, var_columns, button_param=N
             err = data.get("error", {}).get("message", str(data))
             return {"phone": phone, "status": "failed", "detail": err, "time": now_str}
         wamid = (data.get("messages") or [{}])[0].get("id")
-        get_or_create_contact(phone)
+        contact_name = str(r.get(name_col, "")).strip() if name_col else None
+        get_or_create_contact(phone, name=contact_name or None)
         save_message(phone, "outgoing", rendered, template_name, status="sent", wamid=wamid)
         return {"phone": phone, "status": "sent", "detail": "OK", "time": now_str}
     except requests.RequestException as e:
@@ -458,7 +466,8 @@ def _advance_campaign(job_id):
         r = item["row"]
         entry = _send_one(r, campaign["phone_col"], campaign["template_name"],
                            campaign["language"], var_columns, button_param,
-                           body_text=campaign.get("body_text"))
+                           body_text=campaign.get("body_text"),
+                           name_col=campaign.get("name_col"))
         add_campaign_log(job_id, entry["phone"], entry["status"], entry["detail"], entry["time"], row=r)
         log_entries.append(entry)
         processed += 1
@@ -495,6 +504,7 @@ def send_bulk():
     var_columns = body.get("var_columns", [])
     button_param = body.get("button_param")
     body_text = body.get("body_text")
+    name_col = body.get("name_col")
 
     upload = get_upload(cache_id)
     if not upload:
@@ -509,9 +519,17 @@ def send_bulk():
         return jsonify({"error": "Coupon code column is required"}), 400
 
     records = upload["records"]
+    if name_col:
+        for r in records:
+            raw_phone = r.get(phone_col)
+            norm = normalize_phone(raw_phone)
+            cname = str(r.get(name_col, "")).strip()
+            if norm and cname:
+                get_or_create_contact(norm, name=cname)
+
     job_id = uuid.uuid4().hex
     create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, len(records),
-                     button_param=button_param, body_text=body_text)
+                     button_param=button_param, body_text=body_text, name_col=name_col)
     add_campaign_records(job_id, records)
 
     return jsonify({"job_id": job_id, "total": len(records)})
@@ -602,7 +620,8 @@ def campaign_retry(job_id):
     new_job_id = uuid.uuid4().hex
     create_campaign(new_job_id, campaign["template_name"], campaign["language"],
                      campaign["phone_col"], var_columns, campaign.get("cache_id"), len(records),
-                     button_param=button_param, body_text=campaign.get("body_text"))
+                     button_param=button_param, body_text=campaign.get("body_text"),
+                     name_col=campaign.get("name_col"))
     add_campaign_records(new_job_id, records)
 
     return jsonify({"job_id": new_job_id, "total": len(records), "retried_from": job_id})
@@ -774,6 +793,7 @@ def reply_to_message(msg_id):
     content = data.get("content", "").strip()
     media_id = data.get("media_id")
     media_type = data.get("media_type")  # "image", "document"
+    agent_name = data.get("agent_name")
 
     if not phone:
         return jsonify({"error": "Phone required"}), 400
@@ -812,6 +832,7 @@ def reply_to_message(msg_id):
             reply_to_id=msg_id,
             media_type=media_type if media_id else None,
             media_id=media_id if media_id else None,
+            agent_name=agent_name,
         )
         return jsonify({"success": True, "message": saved})
     except Exception as e:
@@ -913,6 +934,7 @@ def reply():
     reply_to_id = data.get("reply_to_id")
     media_id = data.get("media_id")
     media_type = data.get("media_type")
+    agent_name = data.get("agent_name")
 
     if not phone:
         return jsonify({"error": "Phone is required"}), 400
@@ -960,7 +982,7 @@ def reply():
             error_msg = result.get("error", {}).get("message", str(result))
             save_message(phone, 'outgoing', stored_content,
                          template_name if message_type == 'template' else None,
-                         status='failed', reply_to_id=reply_to_id)
+                         status='failed', reply_to_id=reply_to_id, agent_name=agent_name)
             return jsonify({"error": error_msg}), resp.status_code
         wamid = (result.get("messages") or [{}])[0].get("id")
         saved = save_message(
@@ -973,10 +995,69 @@ def reply():
             reply_to_id=reply_to_id,
             media_type=media_type if media_id else None,
             media_id=media_id if media_id else None,
+            agent_name=agent_name,
         )
         return jsonify({"success": True, "result": result, "message": saved})
     except requests.RequestException as e:
         return jsonify({"error": str(e)}), 500
+
+# ---------------------------------------------------------------------------
+# Team Members API
+# ---------------------------------------------------------------------------
+@app.route("/api/team", methods=["GET"])
+@login_required
+def get_team():
+    return jsonify(get_team_members())
+
+@app.route("/api/team", methods=["POST"])
+@login_required
+def add_team():
+    data = request.get_json(force=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Member name is required"}), 400
+    member = add_team_member(name)
+    return jsonify({"success": True, "member": member})
+
+@app.route("/api/team/<name>", methods=["DELETE"])
+@login_required
+def remove_team(name):
+    delete_team_member(name)
+    return jsonify({"success": True})
+
+# ---------------------------------------------------------------------------
+# Personal Reply Logging API
+# ---------------------------------------------------------------------------
+@app.route("/api/messages/personal-reply", methods=["POST"])
+@login_required
+def log_personal_reply():
+    data = request.get_json(force=True) or {}
+    phone = data.get("phone")
+    agent_name = (data.get("agent_name") or "").strip()
+    note = (data.get("note") or "").strip()
+    if not phone:
+        return jsonify({"error": "Phone is required"}), 400
+    if not agent_name:
+        return jsonify({"error": "Agent name is required"}), 400
+
+    content = f"Handled via Personal WhatsApp by {agent_name}"
+    if note:
+        content += f" ({note})"
+
+    saved = save_message(
+        phone=phone,
+        direction="outgoing",
+        content=content,
+        template_name=None,
+        status="sent",
+        wamid=None,
+        reply_to_id=None,
+        media_type="personal_reply",
+        media_id=None,
+        media_url=None,
+        agent_name=agent_name
+    )
+    return jsonify({"success": True, "message": saved})
 
 # ---------------------------------------------------------------------------
 # Run

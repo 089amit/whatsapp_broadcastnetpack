@@ -1,4 +1,4 @@
-const CACHE_NAME = 'netpack-broadcast-v2';
+const CACHE_NAME = 'netpack-broadcast-v3';
 const PRECACHE_URLS = [
   '/style.css',
   '/script.js',

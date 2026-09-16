@@ -7,6 +7,8 @@
     rowCount: 0,
     validCount: 0,
     phoneCol: null,
+    nameCol: null,
+    nameColGuess: null,
     varColumns: [],
     preview: [],
     buttonParam: { mode: 'fixed', value: '', column: null },
@@ -24,6 +26,8 @@
   let selectedReplyTemplate = null;
   let allContacts = [];
   let contactFilter = 'all';
+  let teamMembers = [];
+  let activeAgent = localStorage.getItem('netpack_active_agent') || '';
 
   // ===== Keyboard-aware viewport height =====
   // On Android, an installed/standalone PWA's layout viewport (100vh/100dvh)
@@ -76,17 +80,23 @@
   function contactPreviewHtml(c) {
     if (!c.last_content && !c.last_media_type) return '<span style="opacity:.6">No messages yet</span>';
     let text = c.last_content || '';
-    if (c.last_media_type && c.last_media_type !== 'text') {
+    if (c.last_media_type === 'personal_reply') {
+      text = '📱 Handled via Personal WA';
+    } else if (c.last_media_type && c.last_media_type !== 'text') {
       const icons = { image: '📷 Photo', document: '📎 Document', audio: '🎤 Audio', video: '🎥 Video' };
       text = icons[c.last_media_type] || `📎 ${c.last_media_type}`;
     }
-    text = escapeHtml(text || '').slice(0, 60);
+    text = escapeHtml(text || '').slice(0, 50);
+    let agentTag = '';
+    if (c.last_direction === 'outgoing' && c.last_agent_name) {
+      agentTag = `<span class="agent-tag-preview">${escapeHtml(c.last_agent_name)}: </span>`;
+    }
     let tick = '';
     if (c.last_direction === 'outgoing') {
       const statusIcon = c.last_status === 'read' ? '✓✓' : c.last_status === 'delivered' ? '✓✓' : '✓';
       const tickColor = c.last_status === 'read' ? 'color:#53BDEB;' : '';
       tick = `<span class="preview-tick" style="${tickColor}">${statusIcon}</span>`;
-      return `${tick}<span>${text}</span>`;
+      return `${tick}${agentTag}<span>${text}</span>`;
     }
     return `<span>${text}</span>`;
   }
@@ -311,6 +321,8 @@
       state.rowCount = data.row_count;
       state.validCount = data.valid_phone_count;
       state.phoneCol = data.phone_col_guess;
+      state.nameColGuess = data.name_col_guess || null;
+      state.nameCol = data.name_col_guess || null;
       state.preview = data.preview;
       hint.textContent = `Loaded ${data.row_count} rows.`;
       hint.className = 'hint is-ok';
@@ -346,6 +358,20 @@
     ).join('');
     phoneSelect.onchange = () => { state.phoneCol = phoneSelect.value; updateMessagePreview(); };
     state.phoneCol = phoneSelect.value;
+
+    const nameSelect = document.getElementById('nameColSelect');
+    if (nameSelect) {
+      nameSelect.innerHTML = '<option value="">-- Auto-detected / None --</option>' + state.columns.map(c =>
+        `<option value="${escapeHtml(c)}" ${c === state.nameCol ? 'selected' : ''}>${escapeHtml(c)}</option>`
+      ).join('');
+      if (!state.nameCol && state.nameColGuess) {
+        state.nameCol = state.nameColGuess;
+      }
+      if (state.nameCol) {
+        nameSelect.value = state.nameCol;
+      }
+      nameSelect.onchange = () => { state.nameCol = nameSelect.value || null; };
+    }
 
     const varCount = state.template ? state.template.varCount : 0;
     const container = document.getElementById('varMapRows');
@@ -450,7 +476,8 @@
     el.innerHTML = `
       Template: <b>${escapeHtml(state.template?.name || '—')}</b><br>
       Recipients: <b>${state.validCount}</b> of ${state.rowCount} valid<br>
-      Phone column: <b>${escapeHtml(state.phoneCol || '—')}</b>${buttonLine}
+      Phone column: <b>${escapeHtml(state.phoneCol || '—')}</b><br>
+      Name column: <b>${escapeHtml(state.nameCol || 'None')}</b>${buttonLine}
     `;
   }
 
@@ -469,6 +496,7 @@
         body: JSON.stringify({
           cache_id: state.cacheId,
           phone_col: state.phoneCol,
+          name_col: state.nameCol || null,
           template_name: state.template.name,
           language: state.template.language,
           var_columns: state.varColumns,
@@ -675,6 +703,7 @@
       const contacts = await res.json();
       if (!res.ok) throw new Error(contacts.error || 'Failed');
       allContacts = contacts;
+      allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
       renderContactList();
     } catch (e) {
       container.innerHTML = `<div class="hint is-error">${escapeHtml(e.message)}</div>`;
@@ -683,6 +712,7 @@
 
   function renderContactList() {
     const container = document.getElementById('contactList');
+    allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
     const unreadCount = allContacts.filter(c => c.unread > 0).length;
     const badge = document.getElementById('unreadFilterCount');
     if (unreadCount > 0) {
@@ -704,6 +734,7 @@
     let html = '';
     list.forEach(c => {
       const displayName = c.name || c.phone;
+      const subPhone = c.name && c.name !== c.phone ? ` <span class="contact-sub-phone">${escapeHtml(c.phone)}</span>` : '';
       const color = stringToColor(displayName);
       const initials = getInitials(displayName);
       const isUnread = c.unread > 0;
@@ -714,7 +745,7 @@
           <div class="contact-avatar" style="background: ${color};">${initials}</div>
           <div class="contact-info">
             <div class="contact-info-row">
-              <div class="contact-name">${escapeHtml(displayName)}</div>
+              <div class="contact-name">${escapeHtml(displayName)}${subPhone}</div>
               <div class="contact-time">${timeLabel}</div>
             </div>
             <div class="contact-preview-row">
@@ -746,6 +777,8 @@
     if (chatPollTimer) { clearInterval(chatPollTimer); chatPollTimer = null; }
     currentContact = null;
     document.querySelectorAll('.contact-item').forEach(el => el.classList.remove('selected'));
+    const actionsEl = document.getElementById('chatHeaderActions');
+    if (actionsEl) actionsEl.style.display = 'none';
     loadContacts();
   });
 
@@ -762,7 +795,9 @@
     const initials = getInitials(displayName);
 
     document.getElementById('chatName').textContent = displayName;
-    document.getElementById('chatStatus').textContent = 'Online';
+    document.getElementById('chatStatus').textContent = phone;
+    const actionsEl = document.getElementById('chatHeaderActions');
+    if (actionsEl) actionsEl.style.display = 'block';
     const avatarEl = document.getElementById('chatAvatar');
     avatarEl.textContent = initials;
     avatarEl.style.background = color;
@@ -915,7 +950,17 @@
   function createMessageElement(msg) {
     const div = document.createElement('div');
     div.className = `message ${msg.direction === 'incoming' ? 'msg-incoming' : 'msg-outgoing'}`;
+    if (msg.media_type === 'personal_reply') {
+      div.classList.add('msg-personal-reply');
+    }
     div.dataset.msgId = msg.id;
+
+    if (msg.template_name) {
+      const tplBadge = document.createElement('div');
+      tplBadge.className = 'msg-broadcast-pill';
+      tplBadge.innerHTML = `📢 <strong>Broadcast:</strong> ${escapeHtml(msg.template_name)}`;
+      div.appendChild(tplBadge);
+    }
 
     if (msg.reply_content) {
       const quote = document.createElement('div');
@@ -926,7 +971,9 @@
 
     const content = document.createElement('div');
     content.className = 'msg-content';
-    if (msg.media_type && msg.media_id) {
+    if (msg.media_type === 'personal_reply') {
+      content.innerHTML = `<span class="personal-reply-icon">📱</span> ${escapeHtml(msg.content)}`;
+    } else if (msg.media_type && msg.media_id) {
       if (msg.media_type === 'image') {
         const img = document.createElement('img');
         img.src = `https://graph.facebook.com/${GRAPH_VERSION}/${msg.media_id}/`;
@@ -945,10 +992,20 @@
 
     const time = document.createElement('div');
     time.className = 'msg-time';
-    time.textContent = new Date(msg.timestamp).toLocaleTimeString();
-    div.appendChild(time);
 
-    if (msg.direction === 'outgoing' && msg.status) {
+    if (msg.direction === 'outgoing' && msg.agent_name) {
+      const agentTag = document.createElement('span');
+      agentTag.className = 'msg-agent-tag';
+      agentTag.textContent = `Replied by ${msg.agent_name}`;
+      time.appendChild(agentTag);
+    }
+
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'msg-time-text';
+    timeSpan.textContent = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    time.appendChild(timeSpan);
+
+    if (msg.direction === 'outgoing' && msg.status && msg.media_type !== 'personal_reply') {
       const status = document.createElement('span');
       status.className = `msg-status msg-status-${escapeHtml(msg.status)}`;
       status.textContent = msg.status === 'sent' ? '✓' : msg.status === 'delivered' ? '✓✓' : msg.status === 'read' ? '✓✓' : '';
@@ -1054,6 +1111,19 @@
       return;
     }
 
+    if (!activeAgent) {
+      const prompted = prompt('Please select or enter your name (e.g. Amit, Kiran) for team tracking:');
+      if (prompted && prompted.trim()) {
+        activeAgent = prompted.trim();
+        localStorage.setItem('netpack_active_agent', activeAgent);
+        fetch('/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: activeAgent }),
+        }).then(() => loadTeamMembers());
+      }
+    }
+
     if (currentReplyMode === 'template') {
       await sendTemplateReply(phone);
       return;
@@ -1078,6 +1148,7 @@
       timestamp: new Date().toISOString(),
       status: 'sent',
       reply_to_id: replyingTo || null,
+      agent_name: activeAgent || null,
     };
     const container = document.getElementById('messagesContainer');
     const el = createMessageElement(optimisticMsg);
@@ -1111,6 +1182,7 @@
         reply_to_id: optimisticMsg.reply_to_id,
         media_id: media_id,
         media_type: media_type,
+        agent_name: activeAgent || null,
       };
       const res = await fetch('/api/reply', {
         method: 'POST',
@@ -1134,6 +1206,17 @@
           }
         }
       }
+
+      const c = allContacts.find(x => x.phone === phone);
+      if (c) {
+        c.last_message_at = (data.message && data.message.timestamp) || new Date().toISOString();
+        c.last_content = content || (file ? '[File]' : '');
+        c.last_direction = 'outgoing';
+        c.last_status = 'sent';
+        c.last_agent_name = activeAgent || null;
+      }
+      allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
+      renderContactList();
     } catch (e) {
       alert(e.message);
       const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
@@ -1176,6 +1259,7 @@
       content: rendered,
       timestamp: new Date().toISOString(),
       status: 'sent',
+      agent_name: activeAgent || null,
     };
     const container = document.getElementById('messagesContainer');
     const el = createMessageElement(optimisticMsg);
@@ -1190,6 +1274,7 @@
         template_name: t.name,
         language: t.language,
         variables: variables,
+        agent_name: activeAgent || null,
       };
       const res = await fetch('/api/reply', {
         method: 'POST',
@@ -1215,6 +1300,17 @@
       }
       clearReplyTemplate();
       document.querySelector('.reply-mode-switch .reply-mode-btn[data-type="freeform"]').click();
+
+      const c = allContacts.find(x => x.phone === phone);
+      if (c) {
+        c.last_message_at = (data.message && data.message.timestamp) || new Date().toISOString();
+        c.last_content = rendered;
+        c.last_direction = 'outgoing';
+        c.last_status = 'sent';
+        c.last_agent_name = activeAgent || null;
+      }
+      allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
+      renderContactList();
     } catch (e) {
       alert(e.message);
       const el2 = container.querySelector(`[data-msg-id="${tempId}"]`);
@@ -1520,8 +1616,194 @@
     });
   }
 
+  // ===== Team Members & Personal WhatsApp Reply =====
+  async function loadTeamMembers() {
+    try {
+      const res = await fetch('/api/team');
+      if (!res.ok) return;
+      teamMembers = await res.json();
+      renderTeamMembers();
+    } catch (e) {
+      console.warn('Failed to load team members', e);
+    }
+  }
+
+  function renderTeamMembers() {
+    const select = document.getElementById('teamMemberSelect');
+    if (select) {
+      let options = '<option value="">-- Choose Name --</option>';
+      teamMembers.forEach(m => {
+        options += `<option value="${escapeHtml(m.name)}" ${m.name === activeAgent ? 'selected' : ''}>${escapeHtml(m.name)}</option>`;
+      });
+      select.innerHTML = options;
+      if (activeAgent && teamMembers.some(m => m.name === activeAgent)) {
+        select.value = activeAgent;
+      }
+    }
+
+    const listCont = document.getElementById('teamMemberListContainer');
+    if (listCont) {
+      if (teamMembers.length === 0) {
+        listCont.innerHTML = '<div class="hint" style="padding:12px 0;">No team members added yet.</div>';
+      } else {
+        let html = '<div class="team-member-chips">';
+        teamMembers.forEach(m => {
+          html += `
+            <div class="team-member-chip">
+              <span>👤 ${escapeHtml(m.name)}</span>
+              <button type="button" class="chip-delete-btn" data-name="${escapeHtml(m.name)}" title="Remove member">✕</button>
+            </div>
+          `;
+        });
+        html += '</div>';
+        listCont.innerHTML = html;
+        listCont.querySelectorAll('.chip-delete-btn').forEach(btn => {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const name = btn.dataset.name;
+            if (confirm(`Remove ${name} from team list?`)) {
+              await fetch(`/api/team/${encodeURIComponent(name)}`, { method: 'DELETE' });
+              if (activeAgent === name) {
+                activeAgent = '';
+                localStorage.removeItem('netpack_active_agent');
+              }
+              await loadTeamMembers();
+            }
+          });
+        });
+      }
+    }
+  }
+
+  function setupTeamMemberHandlers() {
+    const select = document.getElementById('teamMemberSelect');
+    if (select) {
+      select.addEventListener('change', () => {
+        activeAgent = select.value.trim();
+        if (activeAgent) {
+          localStorage.setItem('netpack_active_agent', activeAgent);
+        } else {
+          localStorage.removeItem('netpack_active_agent');
+        }
+      });
+    }
+
+    const addBtn = document.getElementById('addMemberBtn');
+    const modal = document.getElementById('addMemberModal');
+    const closeBtn = document.getElementById('closeAddMemberModal');
+    const saveBtn = document.getElementById('saveAddMemberBtn');
+    const input = document.getElementById('newMemberNameInput');
+
+    if (addBtn && modal) {
+      addBtn.addEventListener('click', () => {
+        modal.style.display = 'flex';
+        renderTeamMembers();
+        if (input) {
+          input.value = '';
+          input.focus();
+        }
+      });
+    }
+    if (closeBtn && modal) {
+      closeBtn.addEventListener('click', () => {
+        modal.style.display = 'none';
+      });
+    }
+    if (saveBtn && input) {
+      saveBtn.addEventListener('click', async () => {
+        const name = input.value.trim();
+        if (!name) {
+          alert('Please enter a member name.');
+          return;
+        }
+        try {
+          const res = await fetch('/api/team', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Failed to add member');
+          activeAgent = name;
+          localStorage.setItem('netpack_active_agent', name);
+          await loadTeamMembers();
+          modal.style.display = 'none';
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+    }
+
+    // "Reply via Personal WhatsApp" button handler
+    const personalWaBtn = document.getElementById('openPersonalWaBtn');
+    if (personalWaBtn) {
+      personalWaBtn.addEventListener('click', async () => {
+        if (!currentContact) {
+          alert('Select a contact first.');
+          return;
+        }
+        if (!activeAgent) {
+          const prompted = prompt('Please select or enter your name (e.g. Amit, Kiran) for team tracking:');
+          if (prompted && prompted.trim()) {
+            activeAgent = prompted.trim();
+            localStorage.setItem('netpack_active_agent', activeAgent);
+            await fetch('/api/team', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: activeAgent }),
+            });
+            await loadTeamMembers();
+          } else {
+            return;
+          }
+        }
+
+        const cleanPhone = currentContact.replace(/[^\d]/g, '');
+        const waUrl = `https://wa.me/${cleanPhone}`;
+        window.open(waUrl, '_blank');
+
+        try {
+          const res = await fetch('/api/messages/personal-reply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              phone: currentContact,
+              agent_name: activeAgent,
+            }),
+          });
+          const data = await res.json();
+          if (res.ok && data.message) {
+            chatMessages.push(data.message);
+            const container = document.getElementById('messagesContainer');
+            const el = createMessageElement(data.message);
+            container.appendChild(el);
+            displayedMessageIds.add(data.message.id);
+            container.scrollTop = container.scrollHeight;
+
+            const c = allContacts.find(x => x.phone === currentContact);
+            if (c) {
+              c.last_message_at = data.message.timestamp;
+              c.last_content = data.message.content;
+              c.last_direction = 'outgoing';
+              c.last_status = 'sent';
+              c.last_media_type = 'personal_reply';
+              c.last_agent_name = activeAgent;
+              c.unread = 0;
+            }
+            allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
+            renderContactList();
+          }
+        } catch (err) {
+          console.error('Failed to log personal WhatsApp reply', err);
+        }
+      });
+    }
+  }
+
   // ===== Init =====
   goToStep(1);
+  loadTeamMembers();
+  setupTeamMemberHandlers();
 
   const openChatPhone = new URLSearchParams(location.search).get('openChat');
   if (openChatPhone) {

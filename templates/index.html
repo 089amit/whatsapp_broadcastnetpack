@@ -175,6 +175,13 @@
           <span>Phone number column</span>
           <select id="phoneColSelect"></select>
         </div>
+        <div class="field">
+          <span>Client name column (optional)</span>
+          <select id="nameColSelect">
+            <option value="">-- Auto-detected / None --</option>
+          </select>
+          <small>Assigns client names to chat numbers from your file</small>
+        </div>
         <div class="field" id="varMapContainer">
           <span>Template variables</span>
           <div class="var-map-rows" id="varMapRows"></div>
@@ -230,6 +237,13 @@
         <div class="contact-list-sidebar">
           <div class="sidebar-header-chat">
             <div class="sidebar-title">Chats</div>
+            <div class="team-agent-bar">
+              <span class="team-agent-label">👤 Active:</span>
+              <select id="teamMemberSelect" class="team-member-select">
+                <option value="">-- Choose Name --</option>
+              </select>
+              <button type="button" id="addMemberBtn" class="btn-add-member" title="Add new team member">+ Add Member</button>
+            </div>
             <div class="search-box-chat">
               <span class="search-icon">🔍</span>
               <input type="text" id="searchInput" placeholder="Search or start a new chat">
@@ -253,6 +267,11 @@
             <div class="chat-header-info">
               <div class="chat-name" id="chatName">Select a contact</div>
               <div class="chat-status" id="chatStatus">Click a conversation</div>
+            </div>
+            <div class="chat-header-actions" id="chatHeaderActions" style="display:none;">
+              <button type="button" id="openPersonalWaBtn" class="btn-personal-wa" title="Open and reply via your personal WhatsApp">
+                📱 Reply via Personal WhatsApp
+              </button>
             </div>
           </div>
           <div class="messages-container" id="messagesContainer">
@@ -310,6 +329,25 @@
 
 <!-- PWA install button (shown if supported) -->
 <button id="installAppBtn" class="install-fab" hidden>📲 Install App</button>
+
+<!-- Modal for adding team member -->
+<div id="addMemberModal" class="modal-backdrop" style="display:none;">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>Add Team Member</h3>
+      <button type="button" class="modal-close" id="closeAddMemberModal">✕</button>
+    </div>
+    <p class="modal-desc">Add a team member name (e.g. Amit, Kiran) so sent and personal replies can be tracked.</p>
+    <div class="field" style="margin: 16px 0;">
+      <span>Member Name</span>
+      <input type="text" id="newMemberNameInput" placeholder="e.g. Amit" class="modal-input" maxlength="40">
+    </div>
+    <div id="teamMemberListContainer" class="team-member-list-mini"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-solid" id="saveAddMemberBtn">+ Add Member</button>
+    </div>
+  </div>
+</div>
 
 </body>
 </html>

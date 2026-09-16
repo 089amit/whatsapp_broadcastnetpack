@@ -48,13 +48,23 @@ def init_db():
         ('deleted', 'BOOLEAN DEFAULT FALSE'),
         ('media_type', 'TEXT'),
         ('media_id', 'TEXT'),
-        ('media_url', 'TEXT')
+        ('media_url', 'TEXT'),
+        ('agent_name', 'TEXT')
     ]:
         c.execute(f"ALTER TABLE messages ADD COLUMN IF NOT EXISTS {col} {dtype}")
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_wamid ON messages(wamid)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to_id)')
+
+    # Team members table
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS team_members (
+            id SERIAL PRIMARY KEY,
+            name TEXT UNIQUE NOT NULL,
+            created_at TEXT
+        )
+    ''')
 
     # Campaigns tables
     c.execute('''
@@ -78,6 +88,7 @@ def init_db():
     ''')
     c.execute('ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS button_param TEXT')
     c.execute('ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS body_text TEXT')
+    c.execute('ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS name_col TEXT')
     c.execute('''
         CREATE TABLE IF NOT EXISTS campaign_log (
             id SERIAL PRIMARY KEY,
@@ -139,7 +150,7 @@ def get_or_create_contact(phone, name=None):
         return row
 
 def save_message(phone, direction, content, template_name=None, status='sent', wamid=None,
-                 reply_to_id=None, media_type=None, media_id=None, media_url=None):
+                 reply_to_id=None, media_type=None, media_id=None, media_url=None, agent_name=None):
     conn = get_db()
     c = conn.cursor()
     timestamp = utc_now_iso()
@@ -149,11 +160,11 @@ def save_message(phone, direction, content, template_name=None, status='sent', w
     # "the connection is closed" — both bugs are avoided by doing it this way.
     c.execute('''
         INSERT INTO messages (phone, direction, content, timestamp, status, template_name, wamid,
-                              reply_to_id, media_type, media_id, media_url)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                              reply_to_id, media_type, media_id, media_url, agent_name)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING *
     ''', (phone, direction, content, timestamp, status, template_name, wamid,
-          reply_to_id, media_type, media_id, media_url))
+          reply_to_id, media_type, media_id, media_url, agent_name))
     row = c.fetchone()
     c.execute('UPDATE contacts SET last_message_at = %s WHERE phone = %s', (timestamp, phone))
     conn.commit()
@@ -210,9 +221,10 @@ def get_all_contacts():
                (SELECT content FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_content,
                (SELECT direction FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_direction,
                (SELECT status FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_status,
-               (SELECT media_type FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_media_type
+               (SELECT media_type FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_media_type,
+               (SELECT agent_name FROM messages WHERE phone = contacts.phone AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_agent_name
         FROM contacts
-        ORDER BY last_message_at DESC
+        ORDER BY last_message_at DESC NULLS LAST
     ''')
     rows = c.fetchall()
     conn.close()
@@ -308,17 +320,17 @@ def delete_push_subscription(endpoint):
 
 # Campaigns
 def create_campaign(job_id, template_name, language, phone_col, var_columns, cache_id, total,
-                     button_param=None, body_text=None):
+                     button_param=None, body_text=None, name_col=None):
     conn = get_db()
     c = conn.cursor()
     c.execute('''
         INSERT INTO campaigns (job_id, template_name, language, phone_col, var_columns,
-                                button_param, body_text, cache_id, total, created_at, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
+                                button_param, body_text, cache_id, total, created_at, status, name_col)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s)
     ''', (job_id, template_name, language, phone_col, json.dumps(var_columns),
           json.dumps(button_param) if button_param else None,
           body_text,
-          cache_id, total, utc_now_iso()))
+          cache_id, total, utc_now_iso(), name_col))
     conn.commit()
     conn.close()
 
@@ -405,3 +417,39 @@ def get_campaign_log(job_id, only_failed=False):
     rows = c.fetchall()
     conn.close()
     return rows
+
+# Team Members
+def get_team_members():
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('SELECT name, created_at FROM team_members ORDER BY name ASC')
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def add_team_member(name):
+    name = (name or '').strip()
+    if not name:
+        return None
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('''
+        INSERT INTO team_members (name, created_at)
+        VALUES (%s, %s)
+        ON CONFLICT (name) DO NOTHING
+        RETURNING *
+    ''', (name, utc_now_iso()))
+    row = c.fetchone()
+    conn.commit()
+    conn.close()
+    return row or {'name': name}
+
+def delete_team_member(name):
+    name = (name or '').strip()
+    if not name:
+        return
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('DELETE FROM team_members WHERE name = %s', (name,))
+    conn.commit()
+    conn.close()
