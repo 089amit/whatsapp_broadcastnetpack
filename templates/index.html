@@ -250,8 +250,18 @@
               <div class="search-results" id="searchResults" style="display:none;"></div>
             </div>
             <div class="chat-filters" id="chatFilters">
-              <button class="chat-filter-tab is-active" data-filter="all">All</button>
-              <button class="chat-filter-tab" data-filter="unread">Unread<span class="filter-count" id="unreadFilterCount" hidden>0</span></button>
+              <button class="chat-filter-tab is-active" data-filter="replied" title="Permanent list of all clients who replied">
+                💬 Replied <span class="filter-count" id="repliedFilterCount" hidden>0</span>
+              </button>
+              <button class="chat-filter-tab" data-filter="needs_reply" title="Clients waiting for agent reply">
+                ⚡ Needs Reply <span class="filter-count filter-count-urgent" id="needsReplyFilterCount" hidden>0</span>
+              </button>
+              <button class="chat-filter-tab" data-filter="handled" title="Conversations handled by team">
+                ✅ Handled <span class="filter-count" id="handledFilterCount" hidden>0</span>
+              </button>
+              <button class="chat-filter-tab" data-filter="all" title="All broadcast recipients">
+                All <span class="filter-count filter-count-neutral" id="allFilterCount" hidden>0</span>
+              </button>
             </div>
           </div>
           <div class="contact-list" id="contactList">
@@ -265,7 +275,10 @@
             <button class="chat-back-btn" id="chatBackBtn" aria-label="Back to chats">←</button>
             <div class="avatar" id="chatAvatar" style="background: #25D366; color: white;">?</div>
             <div class="chat-header-info">
-              <div class="chat-name" id="chatName">Select a contact</div>
+              <div class="chat-name-row">
+                <span class="chat-name" id="chatName">Select a contact</span>
+                <span class="chat-lead-badge" id="chatLeadBadge" style="display:none;"></span>
+              </div>
               <div class="chat-status" id="chatStatus">Click a conversation</div>
             </div>
             <div class="chat-header-actions" id="chatHeaderActions" style="display:none;">

@@ -25,7 +25,7 @@
   let currentReplyMode = 'freeform';
   let selectedReplyTemplate = null;
   let allContacts = [];
-  let contactFilter = 'all';
+  let contactFilter = 'replied';
   let teamMembers = [];
   let activeAgent = localStorage.getItem('netpack_active_agent') || '';
 
@@ -708,24 +708,75 @@
     }
   }
 
+  function isContactReplied(c) {
+    return Number(c.incoming_count || 0) > 0;
+  }
+
+  function isContactNeedsReply(c) {
+    if (!isContactReplied(c)) return false;
+    if (c.last_direction === 'incoming') return true;
+    if (c.last_incoming_at && c.handled_at) {
+      return new Date(c.last_incoming_at) > new Date(c.handled_at);
+    }
+    if (!c.last_agent_name) return true;
+    return false;
+  }
+
+  function isContactHandled(c) {
+    return !!c.last_agent_name && !isContactNeedsReply(c);
+  }
+
   function renderContactList() {
     const container = document.getElementById('contactList');
     allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
-    const unreadCount = allContacts.filter(c => c.unread > 0).length;
-    const badge = document.getElementById('unreadFilterCount');
-    if (unreadCount > 0) {
-      badge.textContent = unreadCount;
-      badge.hidden = false;
-    } else {
-      badge.hidden = true;
+
+    const repliedCount = allContacts.filter(isContactReplied).length;
+    const needsReplyCount = allContacts.filter(isContactNeedsReply).length;
+    const handledCount = allContacts.filter(isContactHandled).length;
+    const allCount = allContacts.length;
+
+    const rBadge = document.getElementById('repliedFilterCount');
+    if (rBadge) {
+      rBadge.textContent = repliedCount;
+      rBadge.hidden = repliedCount === 0;
+    }
+    const nrBadge = document.getElementById('needsReplyFilterCount');
+    if (nrBadge) {
+      nrBadge.textContent = needsReplyCount;
+      nrBadge.hidden = needsReplyCount === 0;
+    }
+    const hBadge = document.getElementById('handledFilterCount');
+    if (hBadge) {
+      hBadge.textContent = handledCount;
+      hBadge.hidden = handledCount === 0;
+    }
+    const aBadge = document.getElementById('allFilterCount');
+    if (aBadge) {
+      aBadge.textContent = allCount;
+      aBadge.hidden = allCount === 0;
     }
 
-    const list = contactFilter === 'unread' ? allContacts.filter(c => c.unread > 0) : allContacts;
+    let list = allContacts;
+    if (contactFilter === 'replied') {
+      list = allContacts.filter(isContactReplied);
+    } else if (contactFilter === 'needs_reply') {
+      list = allContacts.filter(isContactNeedsReply);
+    } else if (contactFilter === 'handled') {
+      list = allContacts.filter(isContactHandled);
+    } else {
+      list = allContacts;
+    }
 
     if (list.length === 0) {
-      container.innerHTML = contactFilter === 'unread'
-        ? '<div class="hint" style="padding:20px 16px;">No unread chats.</div>'
-        : '<div class="hint" style="padding:20px 16px;">No conversations yet.</div>';
+      let emptyMsg = 'No conversations yet.';
+      if (contactFilter === 'replied') {
+        emptyMsg = 'No clients have replied yet.<br><span style="font-size:11px;opacity:0.75">When customers reply to broadcasts, they stay here permanently.</span>';
+      } else if (contactFilter === 'needs_reply') {
+        emptyMsg = '🎉 All caught up! No clients waiting for replies.';
+      } else if (contactFilter === 'handled') {
+        emptyMsg = 'No conversations marked as handled yet.';
+      }
+      container.innerHTML = `<div class="hint" style="padding:28px 16px;text-align:center;">${emptyMsg}</div>`;
       return;
     }
 
@@ -755,10 +806,14 @@
         `;
       }
 
-      let handledTag = '';
-      if (c.last_agent_name) {
+      let statusBadge = '';
+      if (isContactNeedsReply(c)) {
+        statusBadge = `<div class="contact-status-tag tag-needs-reply">⚡ Needs Reply</div>`;
+      } else if (c.last_agent_name) {
         const appIcon = (c.handled_app && c.handled_app.includes('Business')) ? '💼' : '💬';
-        handledTag = `<div class="contact-handled-badge">${appIcon} Handled by <strong>${escapeHtml(c.last_agent_name)}</strong></div>`;
+        statusBadge = `<div class="contact-status-tag tag-handled">${appIcon} Handled by <strong>${escapeHtml(c.last_agent_name)}</strong></div>`;
+      } else if (isContactReplied(c)) {
+        statusBadge = `<div class="contact-status-tag tag-replied">💬 Client Replied</div>`;
       }
 
       html += `
@@ -769,7 +824,7 @@
               ${nameAndPhoneHtml}
               <div class="contact-time">${timeLabel}</div>
             </div>
-            ${handledTag}
+            ${statusBadge}
             <div class="contact-preview-row">
               <div class="contact-preview">${contactPreviewHtml(c)}</div>
               ${unreadBadge}
@@ -835,6 +890,26 @@
       }
     }
     document.getElementById('chatStatus').textContent = statusText;
+
+    const badgeEl = document.getElementById('chatLeadBadge');
+    if (badgeEl) {
+      if (match && isContactNeedsReply(match)) {
+        badgeEl.className = 'chat-lead-badge badge-needs-reply';
+        badgeEl.textContent = '⚡ Needs Reply';
+        badgeEl.style.display = 'inline-block';
+      } else if (match && isContactHandled(match)) {
+        badgeEl.className = 'chat-lead-badge badge-handled';
+        badgeEl.textContent = `✓ Handled by ${match.last_agent_name}`;
+        badgeEl.style.display = 'inline-block';
+      } else if (match && isContactReplied(match)) {
+        badgeEl.className = 'chat-lead-badge badge-replied';
+        badgeEl.textContent = '💬 Replied';
+        badgeEl.style.display = 'inline-block';
+      } else {
+        badgeEl.style.display = 'none';
+      }
+    }
+
     const actionsEl = document.getElementById('chatHeaderActions');
     if (actionsEl) actionsEl.style.display = 'block';
     const avatarEl = document.getElementById('chatAvatar');
@@ -1254,6 +1329,7 @@
         c.last_direction = 'outgoing';
         c.last_status = 'sent';
         c.last_agent_name = activeAgent || null;
+        c.handled_at = new Date().toISOString();
       }
       allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
       renderContactList();
@@ -1348,6 +1424,7 @@
         c.last_direction = 'outgoing';
         c.last_status = 'sent';
         c.last_agent_name = activeAgent || null;
+        c.handled_at = new Date().toISOString();
       }
       allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
       renderContactList();
@@ -1872,10 +1949,18 @@
               c.handled_app = appLabel;
               c.handled_at = new Date().toISOString();
               c.last_message_at = new Date().toISOString();
+              c.last_direction = 'outgoing';
               c.unread = 0;
             }
             allContacts.sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
             renderContactList();
+
+            const badgeEl = document.getElementById('chatLeadBadge');
+            if (badgeEl) {
+              badgeEl.className = 'chat-lead-badge badge-handled';
+              badgeEl.textContent = `✓ Handled by ${activeAgent}`;
+              badgeEl.style.display = 'inline-block';
+            }
 
             const hasName = c && c.name && c.name.trim() !== '' && c.name !== currentContact;
             const appIcon = appLabel.includes('Business') ? '💼' : '💬';

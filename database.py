@@ -262,6 +262,8 @@ def get_all_contacts():
         SELECT phone, name, last_message_at,
                contacts.last_agent_name, contacts.handled_app, contacts.handled_at,
                (SELECT COUNT(*) FROM messages WHERE phone = contacts.phone AND direction = 'incoming' AND status != 'read' AND deleted = FALSE) as unread,
+               (SELECT COUNT(*) FROM messages WHERE phone = contacts.phone AND direction = 'incoming' AND deleted = FALSE) as incoming_count,
+               (SELECT timestamp FROM messages WHERE phone = contacts.phone AND direction = 'incoming' AND deleted = FALSE ORDER BY timestamp DESC LIMIT 1) as last_incoming_at,
                (SELECT content FROM messages WHERE phone = contacts.phone AND deleted = FALSE AND (media_type != 'personal_reply' OR media_type IS NULL) ORDER BY timestamp DESC LIMIT 1) as last_content,
                (SELECT direction FROM messages WHERE phone = contacts.phone AND deleted = FALSE AND (media_type != 'personal_reply' OR media_type IS NULL) ORDER BY timestamp DESC LIMIT 1) as last_direction,
                (SELECT status FROM messages WHERE phone = contacts.phone AND deleted = FALSE AND (media_type != 'personal_reply' OR media_type IS NULL) ORDER BY timestamp DESC LIMIT 1) as last_status,
